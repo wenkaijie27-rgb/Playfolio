@@ -4,6 +4,8 @@
 
 ## 当前交接
 
+**2026-12-26 22:19 PST · Batch 1（`Playfolio v0.9.7 build 38`）全部落地并发布至更名后的 GitHub 仓库 [`wenkaijie27-rgb/Playfolio`](https://github.com/wenkaijie27-rgb/Playfolio)（标签 `v0.9.7` 固定于 `5345e2f`）。** Release 链接：https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.7 （旧 Release `v0.5.1`–`v0.9.6` 已全部清理，**所有历史 Git tag 完整保留**）。已完成：`Playfolio-Amber-02` 图标（4 group 合规 `Resources/Playfolio.icon` + 云端 Xcode 26.6 编译 `Resources/Assets.car` 2.1 MB）与 7 档 `AppIconStyle` 自定义；可视化 `README.md`（双版对比表 + 2 张 Mermaid 架构图）；Picktype 同源 Google `POST` 三跳容灾 + 新增 `MicrosoftWebTranslator`（Bing `/ttranslatev3`，实测 HTTP 200）；5 项全应用性能优化；**29 个套件共 182 项单测通过（`1.588s`）**。本机 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>) 已重建校验并 `lsregister -f`；[dist/Playfolio.app](dist/Playfolio.app) 因旧进程 PID `83964` 运行中按规范未覆盖。**待启动 Batch 2**：RPG Maker 三层融合修改器专项升级（原生 `F9`/`test` 开关 + 数据库感知 MV/MZ + `mkxp-z` `F8` 注入菜单 + 离线存档编辑器 + 第三方脚本挂载）。
+
 **2026-12-24 20:58 PST · `Playfolio v0.9.6 (build 37)` 已正式发布至 GitHub Releases（标签 `v0.9.6` 固定于 `8d69602`）。** Release 链接：https://github.com/wenkaijie27-rgb/HakuPlay/releases/tag/v0.9.6 （含双架构 `.dmg` / `.zip` 与 `SHA256SUMS.txt`）。本机规范包 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>)（`x86_64`, 26M, `0.9.6 build 37`, `PlayfolioGitCommit = 8d69602422e3`, `Authority=HakuPlay Local Dev`, `lsregister -f` 完成）已更新；本机 [dist/Playfolio.app](dist/Playfolio.app) 因 PID `83964` 运行中按 [APP_PROFILE.md](APP_PROFILE.md) 纪律未覆盖，退出旧进程后可本地重编或直接从 Release 更新。
 
 **2026-12-24 20:50 PST · 完成 `v0.9.6` Gemini Computer Use QA 全部 4 项 P1 与 4 项 P2 整改（`0.9.6 build 37`，提交 `8d69602`），已通过全部 28 个测试套件 / 177 项单测（`1.019s`）。** 修复：侧栏激活态黄底黄勾隐身、宽屏设置页统一居中轴线（`maxWidth: 740`）、AI 排障助手游戏下拉去重（`TroubleshooterGameGroup`）、`playfolio-fix.json` 应用后失焦与 Toast 内联 `撤回`、幂等脱敏消除 `[REDACTED]]`、设置搜索结果失焦、自有 WebRuntime 全窗 OCR 自动排除顶部标题栏+工具栏并加宽浮窗至 `412pt`、以及 5 处双勾/中文报错/卡片副标题/设置窗口标题/顶部标准菜单栏双语同步。
@@ -84,6 +86,34 @@
 - 本文按会话追加，最近的决定优先。在本节更新摘要，历史保留原始结论和限制，后续发现用新条目纠正。历史源码差异见文末折叠附录。新记录放在「交接记录」下方。
 
 ## 交接记录
+
+### 2026-12-26 22:19 PST · Batch 1：`Playfolio v0.9.7 (build 38)` 仓库更名、6 态液态玻璃图标、精简 Release、可视化 README、5 项性能优化与多端点在线翻译
+
+- **用户需求**：按确认的 4 项决定推进 Batch 1（改名 `wenkaijie27-rgb/Playfolio`、清理旧 Release 保留 tag、接入 `Playfolio-Amber-02` + 云端 `Assets.car` + 设置内 7 档图标风格、重写可视化 `README.md`、5 项性能优化、移植 Picktype 多端点 Google 并增加 Microsoft 免费在线翻译）。
+- **实际变更（文件与符号）**：
+  - **图标与 macOS 27 原生 6 态 Liquid Glass**：移除旧 `Resources/AppIcon.icon`，导入 `Resources/Playfolio.icon`（因 Xcode `actool` 硬限制最多 4 个 group，将 3 个 `*Detail.svg` 合并进对应卡片组并通过本机 `ictool` 渲染核验），新增 [.github/workflows/compile-icon.yml](.github/workflows/compile-icon.yml)（云端 Xcode 26.6 Run `52066945437` 编译嵌入 2.1 MB [Resources/Assets.car](Resources/Assets.car)）；更新 [scripts/build-app.sh](scripts/build-app.sh) 与 `Resources/icons/Playfolio-*.png`。
+  - **`AppIconStyle` 与 D1 6 件套同步**：[AppearanceModels.swift](Sources/HakuCore/Models/AppearanceModels.swift) 新增 `AppIconStyle`（默认 `.system` 交由系统原生 6 态玻璃接管，6 个手动变体同步 Dock 与应用内）；同步 [AppSettings.swift](Sources/HakuCore/Settings/AppSettings.swift)、[SettingsBackupCodec.swift](Sources/HakuCore/Settings/SettingsBackupCodec.swift)、[SettingsSearchCatalog.swift](Sources/HakuCore/Settings/SettingsSearchCatalog.swift)、[SettingsSearchResultsView.swift](Sources/HakuPlay/Views/SettingsSearchResultsView.swift)、[AppearanceManager.swift](Sources/HakuPlay/UI/AppearanceManager.swift)、[PlayfolioIcon.swift](Sources/HakuPlay/UI/PlayfolioIcon.swift)、[AppState.swift](Sources/HakuPlay/AppState.swift)、[SettingsView.swift](Sources/HakuPlay/Views/SettingsView.swift) 及全部 4 处 `PlayfolioIcon` 调用点。
+  - **Google 多端点容灾 & Microsoft 免费翻译**：[TranslationProvider.swift](Sources/HakuCore/Translation/TranslationProvider.swift) 将 `GoogleWebTranslator` 升级为统一 `POST` + Chrome UA + RFC 3986 表单编码 + `googleapis-gtx` ↔ `clients5-chrome-ex` 3 跳容灾与 `chunkText` 分片并发；新增 `MicrosoftWebTranslator`（实测 `edge.microsoft.com/translate/auth` 返回 404 后切换为实测 HTTP 200 的 Bing `/ttranslatev3` 会话并实现 `extractBingSessionParams`）；[TranslationSettingsView.swift](Sources/HakuPlay/Views/TranslationSettingsView.swift) 改为 2×2 四引擎单选卡片。
+  - **5 项性能优化**：[LibraryView.swift](Sources/HakuPlay/Views/LibraryView.swift) 异步 `CGImageSource` 缩略图解码；[GameTelemetryMonitor.swift](Sources/HakuCore/Telemetry/GameTelemetryMonitor.swift) 停止 Micro-Wine 存活后每 5s 全系统 `sysctl` 扫表；[ScreenRegionCapturer.swift](Sources/HakuOCR/ScreenRegionCapturer.swift) 移除 `DispatchQueue.main.sync` 并缓存 `SCWindow`；[OCROverlayWindowController.swift](Sources/HakuOCR/OCROverlayWindowController.swift) 静止时停靠跟踪退避（`250ms → 600ms`）；[AppState.swift](Sources/HakuPlay/AppState.swift) `refreshDiagnosticSessions()` 移至后台队列异步读盘。
+  - **更名、文档与测试**：仓库更名 `wenkaijie27-rgb/Playfolio`，同步 [Info.plist](Resources/Info.plist)、[Info-Lite.plist](Resources/Info-Lite.plist)（`0.9.7 / 38`）、[PlayfolioBrand.swift](Sources/HakuCore/Models/PlayfolioBrand.swift)、[AppUpdateManager.swift](Sources/HakuCore/Update/AppUpdateManager.swift)、[APP_PROFILE.md](APP_PROFILE.md)、[CONTRIBUTING.md](CONTRIBUTING.md)、[PROGRESS.md](PROGRESS.md)、[QA_COMPUTER_USE_PROMPT.md](QA_COMPUTER_USE_PROMPT.md) 与可视化 [README.md](README.md)；更新 [Stage11OnlineTranslationTests.swift](Tests/HakuCoreTests/Stage11OnlineTranslationTests.swift) 并新增 [Stage16RenameIconPerfTranslationTests.swift](Tests/HakuCoreTests/Stage16RenameIconPerfTranslationTests.swift)。
+- **`MAC_APP_CHANGE_GATE.md` 核对记录**：
+  - 类型：新增设置项（`appIconStyle`）、换翻译供应商/接口、改界面样式、性能优化、仓库更名与正式发布
+  - 自己补上的配套：4 组 `Playfolio.icon` 修复与本机 `ictool` 渲染核验、`Assets.car` 云端编译并入仓、Bing `ttranslatev3` 替换已失效的 `edge.microsoft.com/translate/auth`（HTTP 404）、`Stage16RenameIconPerfTranslationTests` 5 项单测
+  - 没做到或拿不准的：本机 `dist/Playfolio.app`（PID `83964`）仍在运行未覆盖；`v0.9.7` 未跑桌面 GUI 复测
+  - A3/D1/E3 通过 — 证据：`SettingsSearchCatalog.swift` `.appIconStyle`、`AppSettings.swift`、`SettingsBackupCodec.swift`、`SettingsView.swift` 7 档 live preview 卡片均带 `checkmark.circle.fill` / `circle` 与 `.isSelected`
+  - C2/F2 通过 — 证据：实测 Google GTX HTTP 200、Google `clients5` HTTP 200、Bing `/ttranslatev3` HTTP 200；遇 429/HTML 诚实报错净化
+  - I1/I2/I5 通过 — 证据：5 处性能优化落盘；`dist/Playfolio Lite.app` 含 2.1 MB `Assets.car`、`CFBundleIconName = Playfolio`、`Authority=HakuPlay Local Dev` 校验通过；Release 含 `SHA256SUMS.txt`
+  - J1 通过 — 证据：`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` 与 `package-release.sh` 均通过 **29 个套件 / 182 项测试（`1.588s`）**
+  - J2 未验证 — 原因：本轮未启动新 GUI 做桌面目检；退出旧 PID `83964` 并升级至 `v0.9.7` 后可核验 6 态玻璃图标与新翻译引擎
+  - J3/J4/J5 通过 — 证据：双架构 `arm64`/`x86_64` 包均嵌入 `Assets.car` 并发布至 `v0.9.7`；`README.md`、`PROGRESS.md`、`QA_COMPUTER_USE_PROMPT.md`、`CODEX_HANDOFF.md` 已同步
+- **发布与 SHA-256（`v0.9.7` 固定于 `5345e2f`）**：
+  - Release：https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.7 （旧 Release 已全部删除，历史 Git tag `v0.5.1`–`v0.9.7` 完整保留）
+  - `440de6ec12a028fef43327d1b9b6b1afe766a9adc13b8737022b219d0f4f1763  Playfolio-0.9.7-arm64-macOS27.dmg`
+  - `9ddcaff221e76d98a4badf7cc4563e0c8624d4adfdadd686da549ebffca80df2  Playfolio-0.9.7-arm64-macOS27.zip`
+  - `09465e8650b1f7931e77b216ce1e6cfaee1be4590f623e3586df54cd757963dd  Playfolio-Lite-0.9.7-x86_64-macOS26.dmg`
+  - `f5ed51b91fa9e878ceae179d922e0145937dab7fbd0d36da71a2d83d72f17c8d  Playfolio-Lite-0.9.7-x86_64-macOS26.zip`
+- **待办（Batch 2）**：RPG Maker 三层融合修改器专项升级（① 全系原生 `F9`/`test` 调试开关；② 数据库感知 MV/MZ 修改器 + `mkxp-z` `F8` 注入菜单 + 离线存档编辑器；③ 第三方 `.js`/`.rb` 脚本挂载）。
+- **回退方法**：`git revert 5345e2f 0d8b65d 6d9c211`。
 
 ### 2026-12-24 20:50 PST · `v0.9.6 (build 37)` Gemini QA 全部 4 项 P1 与 4 项 P2 整改
 
