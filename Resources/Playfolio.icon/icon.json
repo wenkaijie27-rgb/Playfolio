@@ -39,27 +39,13 @@
       "specular": true
     },
     {
-      "name": "VanillaDetail",
+      "name": "Vanilla",
       "layers": [
         {
           "image-name": "VanillaDetail.svg",
           "name": "VanillaDetail",
           "glass": false
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0
-      },
-      "translucency": {
-        "enabled": false,
-        "value": 0
-      },
-      "specular": false
-    },
-    {
-      "name": "Vanilla",
-      "layers": [
+        },
         {
           "image-name": "Vanilla.svg",
           "name": "Vanilla",
@@ -77,27 +63,13 @@
       "specular": true
     },
     {
-      "name": "CoralDetail",
+      "name": "Coral",
       "layers": [
         {
           "image-name": "CoralDetail.svg",
           "name": "CoralDetail",
           "glass": false
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0
-      },
-      "translucency": {
-        "enabled": false,
-        "value": 0
-      },
-      "specular": false
-    },
-    {
-      "name": "Coral",
-      "layers": [
+        },
         {
           "image-name": "Coral.svg",
           "name": "Coral",
@@ -115,27 +87,13 @@
       "specular": true
     },
     {
-      "name": "HoneyDetail",
+      "name": "Honey",
       "layers": [
         {
           "image-name": "HoneyDetail.svg",
           "name": "HoneyDetail",
           "glass": false
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0
-      },
-      "translucency": {
-        "enabled": false,
-        "value": 0
-      },
-      "specular": false
-    },
-    {
-      "name": "Honey",
-      "layers": [
+        },
         {
           "image-name": "Honey.svg",
           "name": "Honey",
