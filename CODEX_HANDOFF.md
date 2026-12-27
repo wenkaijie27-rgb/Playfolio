@@ -4,6 +4,8 @@
 
 ## 当前交接
 
+**2026-12-26 23:06 PST · `Playfolio v0.9.8 (build 39)` 已重编双架构规范包并正式发布至 GitHub Releases（标签 `v0.9.8` 固定于 `0ab44e2`）。** Release 链接：https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.8 （Releases 页面**仅保留最新 `v0.9.8`**，旧 `v0.9.7` Release 已删，**全部历史 Git tag `v0.5.1`–`v0.9.8` 完整保留**）。本机双规范包 [dist/Playfolio.app](dist/Playfolio.app)（`arm64`, 38M）与 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>)（`x86_64`, 38M）均已重编、`codesign --strict`（`Authority=HakuPlay Local Dev`）、`libHakuCompanion.dylib: x86_64 arm64`、`Assets.car`（2.1M）、`0.9.8 / 39 / 0ab44e26120b` 与 `lsregister -f` 校验通过。`package-release.sh --version 0.9.8` 通过 **30 个套件 / 189 项单测（`1.749s`）** 并上传全部 5 个公开资产（含 `Assets.car`）；已生成覆盖 Batch 1 + Batch 2 的 10 场景 Gemini Computer-Use QA Prompt：[QA_COMPUTER_USE_PROMPT.md](QA_COMPUTER_USE_PROMPT.md)。
+
 **2026-12-26 22:48 PST · Batch 2（`Playfolio v0.9.8 build 39`）完成：RPG Maker 三层融合修改器升级已落地并全量通过单测（30 个套件共 189 项测试，`1.681s`），仅本地提交（未推送 GitHub / 未发 Release）。** 涵盖：① **Layer 1 全 5 后端原生调试开关**（`WKWebView ?test`、`NW.js test`、`mkxp-z debugMode`、`EasyRPG --test-play`、`Micro-Wine test/debug/TestPlay`）；② **Layer 2A 数据库感知 MV/MZ 实时修改器**（5 标签 `常用`/`角色`/`背包`/`开关/变量`/`传送`，读取真实 `$dataSystem`/`$dataItems`/`$dataWeapons`/`$dataArmors`/`$dataMapInfos`，无敌/一击必杀/穿墙/不遇敌/强制存档/金币&经验倍率，升级 `DemoGameBuilder` v4）；③ **Layer 2B `mkxp-z` 隔离 `F8` 游戏内修改器**（纯 Ruby `playfolio_cheat.rb` 通过 `preloadScript` 注入，零写入原游戏目录，真实 `/usr/bin/ruby -c` 语法与 `god_mode` `hp=` 钩子实测通过）；④ **Layer 2C 通用离线存档编辑器**（纯 Swift `LZString` + RFC 1950 `Zlib` + 无损 Ruby Marshal 4.8 多流，覆盖 MV `.rpgsave` / MZ `.rmmzsave` / RGSS `.rvdata2`/`.rvdata`/`.rxdata` 含 `Micro-Wine`，写前强制隔离备份+二次读回校验）；⑤ **Layer 3 第三方 `.js`/`.rb` 脚本安全挂载**（复制至 `Configs/<gameID>/trainer_scripts/`，备份默认剔除本机路径，`AIFixPatchCodec` 拦截）。静态检查洁净（零 `@State`、零 `runModal(`、零 `"Safari"` 营销文案、`git diff --check` 通过）。待构建校验 `dist/Playfolio Lite.app`（`dist/Playfolio.app` 因旧进程 PID `83964` 运行中按规范不覆盖）。
 
 **2026-12-26 22:19 PST · Batch 1（`Playfolio v0.9.7 build 38`）全部落地并发布至更名后的 GitHub 仓库 [`wenkaijie27-rgb/Playfolio`](https://github.com/wenkaijie27-rgb/Playfolio)（标签 `v0.9.7` 固定于 `5345e2f`）。** Release 链接：https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.7 （旧 Release `v0.5.1`–`v0.9.6` 已全部清理，**所有历史 Git tag 完整保留**）。已完成：`Playfolio-Amber-02` 图标（4 group 合规 `Resources/Playfolio.icon` + 云端 Xcode 26.6 编译 `Resources/Assets.car` 2.1 MB）与 7 档 `AppIconStyle` 自定义；可视化 `README.md`（双版对比表 + 2 张 Mermaid 架构图）；Picktype 同源 Google `POST` 三跳容灾 + 新增 `MicrosoftWebTranslator`（Bing `/ttranslatev3`，实测 HTTP 200）；5 项全应用性能优化；**29 个套件共 182 项单测通过（`1.588s`）**。本机 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>) 已重建校验并 `lsregister -f`；[dist/Playfolio.app](dist/Playfolio.app) 因旧进程 PID `83964` 运行中按规范未覆盖。**待启动 Batch 2**：RPG Maker 三层融合修改器专项升级（原生 `F9`/`test` 开关 + 数据库感知 MV/MZ + `mkxp-z` `F8` 注入菜单 + 离线存档编辑器 + 第三方脚本挂载）。
@@ -88,6 +90,21 @@
 - 本文按会话追加，最近的决定优先。在本节更新摘要，历史保留原始结论和限制，后续发现用新条目纠正。历史源码差异见文末折叠附录。新记录放在「交接记录」下方。
 
 ## 交接记录
+
+### 2026-12-26 23:06 PST · 重编双架构规范包、发布 `Playfolio v0.9.8 (build 39)` GitHub Release 与完整 QA Prompt
+
+- **用户需求**：重编 `dist/Playfolio.app`、发布 `v0.9.8` Release，并生成全面、像素级的 Gemini Computer-Use 验收 Prompt。
+- **实际变更与产物**：
+  - 更新 [QA_COMPUTER_USE_PROMPT.md](QA_COMPUTER_USE_PROMPT.md)（提交 `0ab44e2`）：补齐 Batch 1（`Amber-02` 7 档图标风格、居中 `maxWidth: 740` 轴线、2×2 四引擎在线翻译含 Google 多端点 + Microsoft、412pt 去顶栏玻璃浮窗、Toast 内联 `撤回`）与 Batch 2（GameInspectorSheet Layer 1/2/3 + `Resolved Launch Preview`、Demo v4 5 标签修改器、离线存档编辑器 Sheet 与菜单/右键入口）。
+  - **本机规范包（双架构均已就地重编校验）**：确认 `NO_PLAYFOLIO_RUNNING` 后构建 [dist/Playfolio.app](dist/Playfolio.app)（`arm64`, 38M）与 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>)（`x86_64`, 38M），两者均通过 `CODESIGN_STRICT_OK`（`Authority=HakuPlay Local Dev`）、`libHakuCompanion.dylib: x86_64 arm64`、`0.9.8 / 39 / 0ab44e26120b`、`CFBundleIconName=Playfolio`、`Assets.car` 2.1M 及 `lsregister -f`；`dist/` 仅保留此两份 `.app`。
+  - **公开 Release 产物（`dist/release/`）**：`package-release.sh --version 0.9.8` 通过 **30 suites / 189 tests (`1.749s`)**；两个 ZIP 均实测含 `Assets.car`（2,246,264 bytes）。SHA-256：
+    - `Playfolio-0.9.8-arm64-macOS27.dmg` (`19M`): `beb5426d1bea7f2e6779363ea9e98556be98ae9d6829b1a73fcc31de3521b4db`
+    - `Playfolio-Lite-0.9.8-x86_64-macOS26.dmg` (`19M`): `0d200927b13eb043072ce6b90f3ea1ba33b23d75bdad7c1db8780917527a3999`
+    - `Playfolio-0.9.8-arm64-macOS27.zip` (`18M`): `95bf9df467543d19c159c9c21cbafa4eeb20d76af1166ae09c3bc06cd4a613bb`
+    - `Playfolio-Lite-0.9.8-x86_64-macOS26.zip` (`18M`): `3c0a403d13e4a6b5eafe3275a1f54eaec0c16645f95d9a934fb58f0121ec354e`
+  - **GitHub 发布与精简**：推送 `main` 与标签 `v0.9.8`（`0ab44e2`），发布 https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.8 ，删除旧 `v0.9.7` Release（不删 tag）；核验 `gh release list` 仅剩 `v0.9.8 (Latest)`，`git tag -l` 保留 `v0.5.1`–`v0.9.8`。
+- **Gate 2.0 补充核对**：`J3 已同步`（双架构 `dist/Playfolio.app` 与 `dist/Playfolio Lite.app` 均完成严格签名与 `lsregister -f` 核验）；`J2 未验证`（待用户执行 [QA_COMPUTER_USE_PROMPT.md](QA_COMPUTER_USE_PROMPT.md) 实机验收）。
+- **回退方法**：`gh release delete v0.9.8 --yes` 或检出标签 `v0.9.7`（`5345e2f`）。
 
 ### 2026-12-26 22:48 PST · Batch 2：`Playfolio v0.9.8 (build 39)` RPG Maker 三层融合修改器升级（本地提交，未推送 GitHub / 未发 Release）
 
