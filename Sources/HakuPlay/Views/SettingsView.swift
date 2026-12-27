@@ -12,7 +12,7 @@ private enum P12TransferMode: Identifiable {
 private final class SettingsStudioNoticeModel: ObservableObject {
     @Published var saveNotice: String?
     @Published var includeAPIKeyInBackup: Bool = false
-    @Published var studioStageWidth: CGFloat = 560
+    @Published var studioContainerWidth: CGFloat = 680
     @Published var showingResetChoiceSheet: Bool = false
     @Published var isSearchPresented: Bool = false
     @Published var p12SheetMode: P12TransferMode?
@@ -105,11 +105,20 @@ struct SettingsView: View {
             .toolbar {
                 if let notice = appState.settingsInlineNotice ?? noticeModel.saveNotice {
                     ToolbarItem(placement: .status) {
-                        Label(notice, systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                            Text(notice)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.green)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.green.opacity(0.12), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
 
@@ -697,32 +706,57 @@ struct SettingsView: View {
     // MARK: - 3. Menu Bar & Popover Studio
 
     private var menuBarPopoverPaneContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let libraryWidth: CGFloat = 252
+        let spacing: CGFloat = 14
+        let stageWidth = max(240, noticeModel.studioContainerWidth - libraryWidth - spacing)
+        let isAutoSize = appState.settings.popoverCustomWidth <= 0 && appState.settings.popoverCustomHeight <= 0
+
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(t("预设布局：", "Presets:"))
+                HStack(alignment: .center, spacing: 6) {
+                    Text(t("预设布局", "Presets"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                    Spacer()
+                    InfoHintButton(
+                        title: t("菜单栏与弹窗定制说明", "Menu Bar & Popover Guide"),
+                        message: t("拖拽右侧支持固定的组件到上方菜单栏预览即可常驻状态栏；在弹窗内拖拽卡片可换位，拖右下角弧柄可调整跨度；所有修改实时生效。", "Drag pinnable widgets onto the Menu Bar preview to pin them. Drag tiles inside the popover to reorder, or pull the corner arc to resize spans.")
+                    )
+                }
 
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach(HakuPopoverLayoutPreset.allCases) { preset in
-                        Button(preset.localizedTitle(lang)) {
+                        let selected = appState.settings.popoverWidgets == preset.widgets
+                        Button {
                             withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
                                 appState.settings.popoverWidgets = preset.widgets
                                 appState.syncPopoverStudioFromSettings(force: true)
                             }
                             appState.notifyPopoverLayoutChanged()
                             noticeModel.flashNotice(t("已套用「\(preset.localizedTitle(lang))」", "Applied \"\(preset.localizedTitle(lang))\""))
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                                Text(preset.localizedTitle(lang))
+                                    .font(.caption2.weight(selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .foregroundStyle(selected ? .primary : .secondary)
+                            .background(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(selected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: 1)
+                            )
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityValue(selected ? t("已选中", "Selected") : "")
                     }
-
-                    Spacer()
-
-                    InfoHintButton(
-                        title: t("菜单栏与弹窗定制说明", "Menu Bar & Popover Guide"),
-                        message: t("拖拽右侧支持固定的组件到上方菜单栏预览即可常驻状态栏；在弹窗内拖拽卡片可换位，拖右下角弧柄可调整跨度；所有修改实时生效。", "Drag pinnable widgets onto the Menu Bar preview to pin them. Drag tiles inside the popover to reorder, or pull the corner arc to resize spans.")
-                    )
                 }
 
                 HStack(spacing: 6) {
@@ -733,14 +767,27 @@ struct SettingsView: View {
                     dimensionButton(title: t("纤细 320×500", "Slender 320×500"), w: 320, h: 500)
                     dimensionButton(title: t("标准 384×520", "Standard 384×520"), w: 384, h: 520)
                     dimensionButton(title: t("宽屏 520×560", "Wide 520×560"), w: 520, h: 560)
-                    Button(t("自动尺寸", "Auto")) {
+                    Button {
                         appState.settings.popoverCustomWidth = 0
                         appState.settings.popoverCustomHeight = 0
                         appState.syncPopoverStudioFromSettings(force: true)
                         appState.notifyPopoverLayoutChanged()
                         noticeModel.flashNotice(t("已切回自动弹窗尺寸", "Reset to auto dimensions"))
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: isAutoSize ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 9))
+                                .foregroundStyle(isAutoSize ? Color.accentColor : Color.secondary)
+                            Text(t("自动尺寸", "Auto"))
+                                .font(.caption2.weight(isAutoSize ? .semibold : .regular))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(isAutoSize ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.055), in: Capsule())
                     }
-                    .controlSize(.mini)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isAutoSize ? .isSelected : [])
+                    .accessibilityValue(isAutoSize ? t("已选中", "Selected") : "")
 
                     Spacer()
                 }
@@ -753,9 +800,10 @@ struct SettingsView: View {
             )
             .id("section-popover-studio")
 
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: spacing) {
                 VStack(spacing: 10) {
                     simulatedMenuBarStrip
+                        .frame(maxWidth: max(200, stageWidth - 28))
 
                     WYSIWYGResizablePopoverStage(
                         studioState: appState.popoverStudio,
@@ -763,7 +811,7 @@ struct SettingsView: View {
                         maxWidth: 620,
                         minHeight: 320,
                         maxHeight: 600,
-                        availableWidth: noticeModel.studioStageWidth,
+                        availableWidth: max(200, stageWidth - 28),
                         lang: lang,
                         onCommitResize: { w, h in
                             appState.settings.popoverCustomWidth = w
@@ -780,14 +828,8 @@ struct SettingsView: View {
                     }
                 }
                 .padding(14)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.width
-                } action: { newWidth in
-                    if newWidth > 0 && abs(noticeModel.studioStageWidth - newWidth) > 0.5 {
-                        noticeModel.studioStageWidth = newWidth
-                    }
-                }
+                .frame(width: stageWidth, alignment: .top)
+                .clipped()
                 .background(
                     LinearGradient(
                         colors: [Color.primary.opacity(0.045), Color.accentColor.opacity(0.055)],
@@ -812,9 +854,17 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .frame(width: 268, alignment: .topLeading)
+                .frame(width: libraryWidth, alignment: .topLeading)
+                .layoutPriority(1)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 200 && abs(noticeModel.studioContainerWidth - newWidth) > 0.5 {
+                noticeModel.studioContainerWidth = newWidth
+            }
         }
         .coordinateSpace(name: PopoverStudioCoordinateSpace.name)
         .overlay {
@@ -823,14 +873,29 @@ struct SettingsView: View {
     }
 
     private func dimensionButton(title: String, w: Double, h: Double) -> some View {
-        Button(title) {
+        let selected = abs(appState.settings.popoverCustomWidth - w) < 1 && abs(appState.settings.popoverCustomHeight - h) < 1
+        return Button {
             appState.settings.popoverCustomWidth = w
             appState.settings.popoverCustomHeight = h
             appState.syncPopoverStudioFromSettings(force: true)
             appState.notifyPopoverLayoutChanged()
             noticeModel.flashNotice(t("已切换尺寸 \(Int(w))×\(Int(h))", "Set size \(Int(w))×\(Int(h))"))
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 9))
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                Text(title)
+                    .font(.caption2.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(selected ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.055), in: Capsule())
         }
-        .controlSize(.mini)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(selected ? t("已选中", "Selected") : "")
     }
 
     private func libraryWidgetRow(_ widget: HakuPopoverWidgetID) -> some View {

@@ -9,6 +9,7 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var settingsWindowController: SettingsWindowController?
     private let hotKeyManager = GlobalHotKeyManager()
+    private var menuSyncObservers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -38,10 +39,7 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
             controller?.applyLayoutFromSettings()
             controller?.syncPinnedMenuBarItems()
             settingsController?.syncLanguage()
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.syncStandardMainMenuTitles(for: self.appState.lang)
-            }
+            self?.syncStandardMainMenuTitlesSoon(for: self?.appState.lang ?? .system)
         }
         appState.onAppearanceChanged = { [weak controller, weak settingsController] in
             controller?.syncAppearance()
@@ -54,9 +52,33 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.syncStandardMainMenuTitles(for: self.appState.lang)
+        syncStandardMainMenuTitlesSoon(for: appState.lang)
+        let nc = NotificationCenter.default
+        menuSyncObservers.append(
+            nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.syncStandardMainMenuTitlesSoon(for: self.appState.lang)
+                }
+            }
+        )
+        menuSyncObservers.append(
+            nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.syncStandardMainMenuTitles(for: self.appState.lang)
+                }
+            }
+        )
+    }
+
+    private func syncStandardMainMenuTitlesSoon(for lang: AppLanguage) {
+        syncStandardMainMenuTitles(for: lang)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            self?.syncStandardMainMenuTitles(for: lang)
+            try? await Task.sleep(for: .milliseconds(280))
+            self?.syncStandardMainMenuTitles(for: lang)
         }
     }
 

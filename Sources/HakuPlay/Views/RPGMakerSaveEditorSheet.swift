@@ -60,13 +60,13 @@ private final class SaveEditorViewModel: ObservableObject {
         return false
     }
 
-    func refreshDiscovery() {
+    func refreshDiscovery(language: AppLanguage) {
         let files = editor.discoverSaveFiles(for: game, saveManager: saveManager)
         discoveredFiles = files
         if let current = selectedFileURL, FileManager.default.fileExists(atPath: current.path) {
-            loadFile(current)
+            loadFile(current, language: language)
         } else if let first = files.first {
-            loadFile(first.url)
+            loadFile(first.url, language: language)
         } else {
             selectedFileURL = nil
             summary = nil
@@ -74,7 +74,7 @@ private final class SaveEditorViewModel: ObservableObject {
         }
     }
 
-    func loadFile(_ url: URL) {
+    func loadFile(_ url: URL, language: AppLanguage) {
         selectedFileURL = url.standardizedFileURL
         isLoading = true
         errorMessage = nil
@@ -87,7 +87,7 @@ private final class SaveEditorViewModel: ObservableObject {
         let ed = editor
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let loaded = try ed.inspectSave(at: url, game: targetGame)
+                let loaded = try ed.inspectSave(at: url, game: targetGame, language: language)
                 await MainActor.run {
                     guard let self else { return }
                     self.summary = loaded
@@ -148,7 +148,7 @@ private final class SaveEditorViewModel: ObservableObject {
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 let backup = try ed.applyMutations(mutation, to: url, game: targetGame, saveManager: sm)
-                let reloaded = try ed.inspectSave(at: url, game: targetGame)
+                let reloaded = try ed.inspectSave(at: url, game: targetGame, language: lang)
                 await MainActor.run {
                     guard let self else { return }
                     self.summary = reloaded
@@ -216,7 +216,7 @@ struct RPGMakerSaveEditorSheet: View {
                             Button((selected ? "✓  " : "    ") + item.displayTitle) {
                                 model.game = item
                                 model.selectedFileURL = nil
-                                model.refreshDiscovery()
+                                model.refreshDiscovery(language: appState.lang)
                             }
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
@@ -229,7 +229,7 @@ struct RPGMakerSaveEditorSheet: View {
                 }
 
                 Button {
-                    model.refreshDiscovery()
+                    model.refreshDiscovery(language: appState.lang)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -256,7 +256,7 @@ struct RPGMakerSaveEditorSheet: View {
                             ForEach(model.discoveredFiles) { file in
                                 let selected = model.selectedFileURL?.path == file.url.path
                                 Button {
-                                    model.loadFile(file.url)
+                                    model.loadFile(file.url, language: appState.lang)
                                 } label: {
                                     Text((selected ? "✓  " : "    ") + "\(file.displayName) · \(file.sourceLocation.localizedLabel(appState.lang)) · \(file.format.localizedBadge(appState.lang))")
                                 }
@@ -327,7 +327,7 @@ struct RPGMakerSaveEditorSheet: View {
                         .foregroundStyle(.orange)
                     Spacer()
                     Button(t("重试", "Retry")) {
-                        if let u = model.selectedFileURL { model.loadFile(u) }
+                        if let u = model.selectedFileURL { model.loadFile(u, language: appState.lang) }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
@@ -452,7 +452,12 @@ struct RPGMakerSaveEditorSheet: View {
         .frame(width: 680, height: 560)
         .preferredColorScheme(appState.settings.appAppearanceMode.colorScheme)
         .onAppear {
-            model.refreshDiscovery()
+            model.refreshDiscovery(language: appState.lang)
+        }
+        .onChange(of: appState.lang) { _, newLang in
+            if let current = model.selectedFileURL {
+                model.loadFile(current, language: newLang)
+            }
         }
     }
 
@@ -660,7 +665,7 @@ struct RPGMakerSaveEditorSheet: View {
         )
         FilePanelPresenter.presentOpen(panel) { response, urls in
             guard response == .OK, let url = urls.first else { return }
-            model.loadFile(url)
+            model.loadFile(url, language: appState.lang)
         }
     }
 }

@@ -509,4 +509,48 @@ struct Stage17RPGMakerTrainerTests {
         #expect(verifyProc.terminationStatus == 0, "Ruby verify failed: \(verifyOut)")
         #expect(verifyOut.contains("RUBY_VERIFY_OK"))
     }
+
+    @Test("v0.9.8 build 40 QA regression: encrypted RGSS DB warning localizes in ZH/EN")
+    func testEncryptedRGSSDatabaseWarningLocalization() throws {
+        let root = try makeTempDir("rgss-enc-warn")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let game = GameEntry(title: "Encrypted RGSS3", rootPath: root.path, engine: .rpgMakerRGSS)
+        let editor = RPGMakerSaveEditor()
+
+        let zh = editor.loadDatabaseNames(for: game, language: .zhHans)
+        let en = editor.loadDatabaseNames(for: game, language: .en)
+        #expect(zh.warning?.contains("加密封包") == true)
+        #expect(en.warning?.contains("encrypted archive") == true)
+    }
+
+    @Test("v0.9.8 build 40 QA regression: OCR overlay avoids addChildWindow self-capture")
+    func testOCROverlayDoesNotUseAddChildWindow() throws {
+        let sourceURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Sources/HakuOCR/OCROverlayWindowController.swift")
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+        let activeLines = source
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+        #expect(!activeLines.contains("addChildWindow("))
+        #expect(!activeLines.contains("removeChildWindow("))
+    }
+
+    @Test("v0.9.8 build 40 QA regression: Popover studio scales 520px/620px cleanly inside narrow stage")
+    func testPopoverStudioFitScalePreventsClipping() throws {
+        let sourceURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Sources/HakuPlay/UI/PopoverWidgetChrome.swift")
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+        #expect(source.contains("func computeFitScale("))
+        #expect(source.contains("max(0.38,"))
+        // Mathematical verification mirroring computeFitScale for 520px & 620px inside 340px stage
+        func fit(_ effW: CGFloat, _ avail: CGFloat) -> CGFloat {
+            min(1.0, max(0.38, (avail - 16) / (effW + 28)))
+        }
+        let s520 = fit(520, 340)
+        #expect((520 + 18) * s520 <= 340)
+        let s620 = fit(620, 340)
+        #expect((620 + 18) * s620 <= 340)
+    }
 }

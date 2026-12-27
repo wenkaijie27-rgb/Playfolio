@@ -199,7 +199,7 @@ public struct RPGMakerSaveEditor: Sendable {
         return results.sorted { $0.modifiedAt > $1.modifiedAt }
     }
 
-    public func loadDatabaseNames(for game: GameEntry) -> (
+    public func loadDatabaseNames(for game: GameEntry, language: AppLanguage = .system) -> (
         switches: [Int: String],
         variables: [Int: String],
         actors: [Int: String],
@@ -285,18 +285,22 @@ public struct RPGMakerSaveEditor: Sendable {
                     break
                 }
             }
-            let warning = foundLoose ? nil : "Game database is packed in an encrypted archive (.rgss*a); switch/variable/actor IDs are shown without names."
+            let warning = foundLoose ? nil : L10n.t(
+                "游戏数据库位于加密封包 (.rgss*a) 中，开关、变量与角色暂按编号显示。",
+                "Game database is packed in an encrypted archive (.rgss*a); switch/variable/actor IDs are shown without names.",
+                language
+            )
             return (swNames, varNames, actorNames, warning)
         }
 
         return ([:], [:], [:], nil)
     }
 
-    public func inspectSave(at url: URL, game: GameEntry?) throws -> EditableSaveSummary {
+    public func inspectSave(at url: URL, game: GameEntry?, language: AppLanguage = .system) throws -> EditableSaveSummary {
         guard let format = Self.detectFormat(for: url) else {
             throw RPGMakerSaveEditorError.unsupportedFormat(url.lastPathComponent)
         }
-        let db: (switches: [Int: String], variables: [Int: String], actors: [Int: String], warning: String?) = game.map { loadDatabaseNames(for: $0) } ?? ([:], [:], [:], nil)
+        let db: (switches: [Int: String], variables: [Int: String], actors: [Int: String], warning: String?) = game.map { loadDatabaseNames(for: $0, language: language) } ?? ([:], [:], [:], nil)
         let rawData = try Data(contentsOf: url)
 
         var warnings: [String] = []

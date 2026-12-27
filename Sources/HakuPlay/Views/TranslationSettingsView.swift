@@ -68,7 +68,11 @@ struct TranslationSettingsView: View {
                 }
 
                 // 4 Engine Radio Cards in a crisp 2×2 grid with visible checkmarks
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], alignment: .leading, spacing: 10) {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    alignment: .leading,
+                    spacing: 10
+                ) {
                     ForEach(OnlineTranslationEngine.allCases) { eng in
                         let selected = appState.translationSettings.engine == eng
                         Button {

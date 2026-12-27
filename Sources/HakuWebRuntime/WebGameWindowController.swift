@@ -1538,7 +1538,7 @@ private struct TrainerPopoverView: View {
             }
             .padding(14)
             .frame(width: 440)
-            .frame(minHeight: hudState.trainerSupported ? 430 : 180, maxHeight: 540)
+            .frame(minHeight: hudState.trainerSupported ? 495 : 180, maxHeight: 570)
         }
     }
 
@@ -1598,41 +1598,42 @@ private struct TrainerPopoverView: View {
 
                 Divider().opacity(0.35)
 
-                VStack(spacing: 8) {
-                    Toggle(t("无敌模式（全队不扣血）", "God Mode (Party Invincible)"), isOn: Binding(
-                        get: { hudState.godModeEnabled },
-                        set: { onSetTrainerFlag("godMode", $0 ? "true" : "false") }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-
-                    Toggle(t("一击必杀（对敌人造成致命伤害）", "One-Hit Kill"), isOn: Binding(
-                        get: { hudState.oneHitKillEnabled },
-                        set: { onSetTrainerFlag("oneHitKill", $0 ? "true" : "false") }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-
-                    Toggle(t("穿墙通行（No-Clip）", "No-Clip (Walk Through Walls)"), isOn: Binding(
-                        get: { hudState.noClipEnabled },
-                        set: { onSetNoClip($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-
-                    Toggle(t("关闭随机遇敌", "No Random Encounters"), isOn: Binding(
-                        get: { hudState.noEncounterEnabled },
-                        set: { onSetTrainerFlag("noEncounter", $0 ? "true" : "false") }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-
-                    Toggle(t("强制随时存档", "Force Save Anywhere"), isOn: Binding(
-                        get: { hudState.forceSaveEnabled },
-                        set: { onSetTrainerFlag("forceSave", $0 ? "true" : "false") }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 7) {
+                    trainerSwitchRow(
+                        title: t("无敌模式（全队不扣血）", "God Mode (Party Invincible)"),
+                        isOn: Binding(
+                            get: { hudState.godModeEnabled },
+                            set: { onSetTrainerFlag("godMode", $0 ? "true" : "false") }
+                        )
+                    )
+                    trainerSwitchRow(
+                        title: t("一击必杀（对敌人造成致命伤害）", "One-Hit Kill"),
+                        isOn: Binding(
+                            get: { hudState.oneHitKillEnabled },
+                            set: { onSetTrainerFlag("oneHitKill", $0 ? "true" : "false") }
+                        )
+                    )
+                    trainerSwitchRow(
+                        title: t("穿墙通行（No-Clip）", "No-Clip (Walk Through Walls)"),
+                        isOn: Binding(
+                            get: { hudState.noClipEnabled },
+                            set: { onSetNoClip($0) }
+                        )
+                    )
+                    trainerSwitchRow(
+                        title: t("关闭随机遇敌", "No Random Encounters"),
+                        isOn: Binding(
+                            get: { hudState.noEncounterEnabled },
+                            set: { onSetTrainerFlag("noEncounter", $0 ? "true" : "false") }
+                        )
+                    )
+                    trainerSwitchRow(
+                        title: t("强制随时存档", "Force Save Anywhere"),
+                        isOn: Binding(
+                            get: { hudState.forceSaveEnabled },
+                            set: { onSetTrainerFlag("forceSave", $0 ? "true" : "false") }
+                        )
+                    )
                 }
 
                 Divider().opacity(0.35)
@@ -1663,6 +1664,22 @@ private struct TrainerPopoverView: View {
                     }
                 }
             }
+            .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func trainerSwitchRow(title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel(title)
         }
     }
 

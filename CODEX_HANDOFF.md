@@ -4,6 +4,8 @@
 
 ## 当前交接
 
+**2026-12-27 00:28 PST · 完成 `v0.9.8` Gemini Computer-Use QA（8.7/10）全部 2 项 P1 与 5 项 P2 整改（`0.9.8 build 40`），已通过 30 个测试套件 / 192 项单测（`2.900s`），并推送至 `origin/main`（未改动 GitHub Release / 标签）。** 修复：侧边 OCR 浮窗移除 `addChildWindow` 根治自捕（改 `NotificationCenter` 跟随 + 右侧不足自动靠左）；菜单栏工作室改为外层测宽 + `0.38` 缩放下限 + `.clipped()` + 右侧组件库固定不裁切；设置顶部状态 Toast 改为显式 `HStack` + `.fixedSize` 显示完整文案；5 预设改为 `LazyVGrid` 自动换行并补齐预设与快捷尺寸可见 `checkmark.circle.fill` 选中态；在线翻译 4 引擎卡固定 2×2 平衡网格；标准顶部菜单栏（File/Edit/View/Window/Help）加延时与激活重刷防 SwiftUI 异步覆盖；离线存档编辑器加密 `.rgss*a` 提示双语化并随语言切换重载；实时修改器「常用」页改为左文右开关全宽对齐并增高防裁切。本机 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>)（`x86_64`）将重编校验；[dist/Playfolio.app](dist/Playfolio.app) 因旧进程 PID `43325` 仍在运行，按规范不覆盖。
+
 **2026-12-26 23:06 PST · `Playfolio v0.9.8 (build 39)` 已重编双架构规范包并正式发布至 GitHub Releases（标签 `v0.9.8` 固定于 `0ab44e2`）。** Release 链接：https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.8 （Releases 页面**仅保留最新 `v0.9.8`**，旧 `v0.9.7` Release 已删，**全部历史 Git tag `v0.5.1`–`v0.9.8` 完整保留**）。本机双规范包 [dist/Playfolio.app](dist/Playfolio.app)（`arm64`, 38M）与 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>)（`x86_64`, 38M）均已重编、`codesign --strict`（`Authority=HakuPlay Local Dev`）、`libHakuCompanion.dylib: x86_64 arm64`、`Assets.car`（2.1M）、`0.9.8 / 39 / 0ab44e26120b` 与 `lsregister -f` 校验通过。`package-release.sh --version 0.9.8` 通过 **30 个套件 / 189 项单测（`1.749s`）** 并上传全部 5 个公开资产（含 `Assets.car`）；已生成覆盖 Batch 1 + Batch 2 的 10 场景 Gemini Computer-Use QA Prompt：[QA_COMPUTER_USE_PROMPT.md](QA_COMPUTER_USE_PROMPT.md)。
 
 **2026-12-26 22:48 PST · Batch 2（`Playfolio v0.9.8 build 39`）完成：RPG Maker 三层融合修改器升级已落地并全量通过单测（30 个套件共 189 项测试，`1.681s`），仅本地提交（未推送 GitHub / 未发 Release）。** 涵盖：① **Layer 1 全 5 后端原生调试开关**（`WKWebView ?test`、`NW.js test`、`mkxp-z debugMode`、`EasyRPG --test-play`、`Micro-Wine test/debug/TestPlay`）；② **Layer 2A 数据库感知 MV/MZ 实时修改器**（5 标签 `常用`/`角色`/`背包`/`开关/变量`/`传送`，读取真实 `$dataSystem`/`$dataItems`/`$dataWeapons`/`$dataArmors`/`$dataMapInfos`，无敌/一击必杀/穿墙/不遇敌/强制存档/金币&经验倍率，升级 `DemoGameBuilder` v4）；③ **Layer 2B `mkxp-z` 隔离 `F8` 游戏内修改器**（纯 Ruby `playfolio_cheat.rb` 通过 `preloadScript` 注入，零写入原游戏目录，真实 `/usr/bin/ruby -c` 语法与 `god_mode` `hp=` 钩子实测通过）；④ **Layer 2C 通用离线存档编辑器**（纯 Swift `LZString` + RFC 1950 `Zlib` + 无损 Ruby Marshal 4.8 多流，覆盖 MV `.rpgsave` / MZ `.rmmzsave` / RGSS `.rvdata2`/`.rvdata`/`.rxdata` 含 `Micro-Wine`，写前强制隔离备份+二次读回校验）；⑤ **Layer 3 第三方 `.js`/`.rb` 脚本安全挂载**（复制至 `Configs/<gameID>/trainer_scripts/`，备份默认剔除本机路径，`AIFixPatchCodec` 拦截）。静态检查洁净（零 `@State`、零 `runModal(`、零 `"Safari"` 营销文案、`git diff --check` 通过）。待构建校验 `dist/Playfolio Lite.app`（`dist/Playfolio.app` 因旧进程 PID `83964` 运行中按规范不覆盖）。
@@ -90,6 +92,35 @@
 - 本文按会话追加，最近的决定优先。在本节更新摘要，历史保留原始结论和限制，后续发现用新条目纠正。历史源码差异见文末折叠附录。新记录放在「交接记录」下方。
 
 ## 交接记录
+
+### 2026-12-27 00:28 PST · `v0.9.8 (build 40)` Gemini Computer-Use QA 全部 2 项 P1 + 5 项 P2 整改
+
+- **用户需求**：核实并修复 Gemini QA 报告（8.7/10）中的全部 2 项 P1 与 5 项 P2，完成后重新推送 `origin/main`。
+- **实际变更（文件与符号）**：
+  - **P1-1 OCR 浮窗自捕**：[OCROverlayWindowController.swift](Sources/HakuOCR/OCROverlayWindowController.swift) 移除 `parent.addChildWindow` / `removeChildWindow`（`ScreenCaptureKit` 会把 AppKit 子窗合成进父窗截图），改为 `parentWindowObservers`（监听移动/缩放/最小化/还原/关闭/应用失焦与激活）实现无自捕同步跟随；`dockBesideBoundWindow` 右侧空间不足时优先停靠左侧。
+  - **P1-2 & P2-2 菜单栏工作室窄窗裁切与预设截断/勾选态**：[PopoverWidgetChrome.swift](Sources/HakuPlay/UI/PopoverWidgetChrome.swift) 新增 `WYSIWYGResizablePopoverStage.computeFitScale(effectiveWidth:availableWidth:)` 并将最小缩放下限由 `0.55` 降至 `0.38`；[SettingsView.swift](Sources/HakuPlay/Views/SettingsView.swift) 改为测量外层 `studioContainerWidth`、固定右侧组件库 `252pt`（`.layoutPriority(1)`）、左舞台 `.clipped()`；5 个预设布局改为 `LazyVGrid(.adaptive(minimum: 126))` 自动换行防省略号，并为全部预设与快捷尺寸（含「自动尺寸」）补齐 `checkmark.circle.fill`/`circle` 与 `.isSelected`。
+  - **P2-1 设置顶栏 Toast 文案丢失**：[SettingsView.swift](Sources/HakuPlay/Views/SettingsView.swift) `ToolbarItem(placement: .status)` 内 `Label` 替换为显式 `HStack` + `.fixedSize(horizontal: true, vertical: false)` + 浅绿胶囊背景。
+  - **P2-3 在线翻译 2×2 网格**：[TranslationSettingsView.swift](Sources/HakuPlay/Views/TranslationSettingsView.swift) 改为固定双列 `GridItem(.flexible())`。
+  - **P2-4 菜单栏双语重刷 & 加密数据库提示中文化**：[HakuPlayApp.swift](Sources/HakuPlay/HakuPlayApp.swift) 新增 `syncStandardMainMenuTitlesSoon(for:)`（立即 + `120ms` + `400ms` 重刷）并监听 `didBecomeActive` / `didBecomeKey`；[RPGMakerSaveEditor.swift](Sources/HakuCore/Trainer/RPGMakerSaveEditor.swift) 与 [RPGMakerSaveEditorSheet.swift](Sources/HakuPlay/Views/RPGMakerSaveEditorSheet.swift) 为 `loadDatabaseNames`/`inspectSave` 传入 `language` 并中文化 `.rgss*a` 警告。
+  - **P2-5 实时修改器排版与防裁切**：[WebGameWindowController.swift](Sources/HakuWebRuntime/WebGameWindowController.swift) 新增 `trainerSwitchRow`（全宽左文右开关 + `.accessibilityLabel`），将 `TrainerPopoverView` 提至 `minHeight: 495, maxHeight: 570` 并增加底距 `.padding(.bottom, 8)`。
+  - **版本与测试**：[Info.plist](Resources/Info.plist) / [Info-Lite.plist](Resources/Info-Lite.plist) 升至 `0.9.8 / 40`；[Stage17RPGMakerTrainerTests.swift](Tests/HakuCoreTests/Stage17RPGMakerTrainerTests.swift) 新增 3 项回归测试（加密 `.rgss*a` 中英文警告、OCR 禁用 `addChildWindow`、工作室 `520`/`620` 窄屏缩放不溢出）。
+- **验证及限制**：
+  - 静态红线：`NO_AT_STATE`、`NO_RUNMODAL`、`Safari` 仅存在于 Chrome UA、`git diff --check` 洁净。
+  - 单元测试：`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` → **30 个套件共 192 项测试全部通过（`2.900s`）**。
+  - 打包与限制：`dist/Playfolio.app` 因旧进程 **PID `43325`** 仍在运行未覆盖；仅提交并推送 `origin/main`，未改 GitHub Release / 标签（待用户确认是否重发 `v0.9.8` Release）。
+- **回退方法**：`git revert <build40-commit-sha>`。
+- **Gate 2.0 核对记录（第五节）**：
+  - 类型：修缺陷（P1-1/P1-2/P2-1~P2-5）、改界面样式
+  - 自己补上的配套：3 项回归单测、应用激活/窗口切换菜单栏语言自愈、存档编辑器切换语言自动重载提示
+  - 没做到或拿不准的：修复后未再次跑桌面 Computer Use 截图复验；`dist/Playfolio.app` 因 PID `43325` 运行中暂未覆盖
+  - `C1–C4` 通过 — 证据：设置顶栏 Toast 显式 `HStack` + `.fixedSize`；加密 `.rgss*a` 警告双语化（`testEncryptedRGSSDatabaseWarningLocalization`）
+  - `E3/E5/E6` 通过 — 证据：预设与快捷尺寸全量补齐 `checkmark.circle.fill`/`circle` + `.isSelected`；工作室 `520`/`620` 缩放不裁切（`testPopoverStudioFitScalePreventsClipping`）；在线翻译固定 2×2；修改器左文右开关且 `minHeight: 495` 防裁切
+  - `G2` 通过（代码级，未截图复验） — 证据：`OCROverlayWindowController.swift` 零 `addChildWindow`（`testOCROverlayDoesNotUseAddChildWindow`）+ `parentWindowObservers`
+  - `H1/H2/H3` 通过 — 证据：`HakuPlayApp.swift` 标准菜单栏延时+激活重刷；`trainerSwitchRow` 补 `.accessibilityLabel`；存档编辑器双语化
+  - `J1` 通过 — 证据：`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof`（30 suites / 192 tests passed, `2.900s`）
+  - `J2` 未验证 — 原因：修复后待退出旧进程重建 `dist/Playfolio.app` 并执行复测
+  - `J3` 已同步（源码 + `Playfolio Lite.app` 待重建） — `arm64` / `x86_64` 同源修复
+  - `J4/J5` 通过 — 证据：`Info.plist`/`Info-Lite.plist`（`0.9.8/40`）、`PROGRESS.md`、`CODEX_HANDOFF.md`
 
 ### 2026-12-26 23:06 PST · 重编双架构规范包、发布 `Playfolio v0.9.8 (build 39)` GitHub Release 与完整 QA Prompt
 

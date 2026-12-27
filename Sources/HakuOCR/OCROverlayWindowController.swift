@@ -222,6 +222,7 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private var watchTask: Task<Void, Never>?
     private var dockFollowTask: Task<Void, Never>?
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var parentWindowObservers: [NSObjectProtocol] = []
 
     private var isSessionOpen = false
     private var boundOwnerPID: pid_t?
@@ -497,9 +498,11 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     }
 
     private func detachParentWindow() {
-        if let parent = attachedParentWindow, let panel = window {
-            parent.removeChildWindow(panel)
+        let nc = NotificationCenter.default
+        for observer in parentWindowObservers {
+            nc.removeObserver(observer)
         }
+        parentWindowObservers.removeAll()
         attachedParentWindow = nil
     }
 
@@ -511,17 +514,79 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         if target.ownerPID == ownPID,
            let parent = NSApp.windows.first(where: { $0.windowNumber == Int(target.id) }),
            let panel = window {
+            // Do NOT use `addChildWindow`: ScreenCaptureKit's `desktopIndependentWindow` filter
+            // composites AppKit child windows into the captured image, causing self-capture!
+            // Instead, track the parent window via lightweight NotificationCenter observers.
+            attachedParentWindow = parent
+            stopDockFollowLoop()
             if state.dockToGame {
                 dockBesideBoundWindow(windowID: target.id, force: true)
             }
-            parent.addChildWindow(panel, ordered: .above)
-            attachedParentWindow = parent
-            stopDockFollowLoop() // Native parent/child movement at 120fps — zero polling needed!
+            let nc = NotificationCenter.default
+            let targetID = target.id
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSWindow.didMoveNotification, object: parent, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSessionOpen, self.state.dockToGame else { return }
+                        self.dockBesideBoundWindow(windowID: targetID, force: true)
+                    }
+                }
+            )
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSWindow.didResizeNotification, object: parent, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSessionOpen, self.state.dockToGame else { return }
+                        self.dockBesideBoundWindow(windowID: targetID, force: true)
+                    }
+                }
+            )
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSWindow.didMiniaturizeNotification, object: parent, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.pauseAndHideForInactiveTarget()
+                    }
+                }
+            )
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: parent, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSessionOpen else { return }
+                        self.showBoundPanelTemporarily()
+                    }
+                }
+            )
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.boundOwnerPID = nil
+                        self.state.selectedWindowID = nil
+                        self.hide()
+                    }
+                }
+            )
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSessionOpen, self.attachedParentWindow != nil else { return }
+                        self.pauseAndHideForInactiveTarget()
+                    }
+                }
+            )
+            parentWindowObservers.append(
+                nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSessionOpen, self.attachedParentWindow != nil else { return }
+                        self.showBoundPanelTemporarily()
+                    }
+                }
+            )
             if focusTarget {
                 if parent.isMiniaturized { parent.deminiaturize(nil) }
                 parent.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
+            panel.orderFrontRegardless()
         } else {
             if state.dockToGame {
                 dockBesideBoundWindow(windowID: target.id, force: true)
@@ -812,10 +877,13 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         var frame = panel.frame
         let gap: CGFloat = 10
         let rightX = gameFrame.maxX + gap
+        let leftX = gameFrame.minX - frame.width - gap
         if rightX + frame.width <= visible.maxX - 4 {
             frame.origin.x = rightX
+        } else if leftX >= visible.minX + 4 {
+            frame.origin.x = leftX
         } else {
-            frame.origin.x = max(visible.minX + 4, gameFrame.minX - frame.width - gap)
+            frame.origin.x = max(visible.minX + 4, min(rightX, visible.maxX - frame.width - 4))
         }
         frame.origin.y = max(visible.minY + 4, min(gameFrame.maxY - frame.height, visible.maxY - frame.height - 4))
         panel.setFrame(frame, display: true)

@@ -986,10 +986,14 @@ public struct WYSIWYGResizablePopoverStage<Content: View>: View {
         min(maxHeight, max(minHeight, studioState.liveHeight))
     }
 
+    public static func computeFitScale(effectiveWidth: CGFloat, availableWidth: CGFloat?) -> CGFloat {
+        guard let availableWidth, availableWidth > 100 else { return 1.0 }
+        let needed = effectiveWidth + 28
+        return min(1.0, max(0.38, (availableWidth - 16) / needed))
+    }
+
     private var fitScale: CGFloat {
-        guard let availableWidth, availableWidth > 120 else { return 1.0 }
-        let needed = effectiveW + 28
-        return min(1.0, max(0.55, (availableWidth - 24) / needed))
+        Self.computeFitScale(effectiveWidth: effectiveW, availableWidth: availableWidth)
     }
 
     public var body: some View {
