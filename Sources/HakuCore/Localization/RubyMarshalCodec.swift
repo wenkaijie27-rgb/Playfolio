@@ -38,6 +38,167 @@ public final class RubyMarshalDocument: @unchecked Sendable {
         }
     }
 
+    public func className(of node: RubyMarshalNode) -> String? {
+        switch node {
+        case .object(let cls, _),
+             .userDefined(let cls, _, _),
+             .userMarshal(let cls, _),
+             .struct(let cls, _),
+             .userClass(let cls, _):
+            return symbolName(of: cls)
+        case .extended(_, let base):
+            return className(of: base)
+        default:
+            return nil
+        }
+    }
+
+    /// Replaces a `.fixnum` or `.nil` node in place without changing object/symbol link indices.
+    @discardableResult
+    public func setFixnum(_ value: Int64, at path: [Int]) -> Bool {
+        return mutatePrimitive(in: &root, path: path[...]) { target in
+            switch target {
+            case .fixnum, .nil:
+                target = .fixnum(value)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Replaces a `.bool` or `.nil` node in place without changing object/symbol link indices.
+    @discardableResult
+    public func setBool(_ value: Bool, at path: [Int]) -> Bool {
+        return mutatePrimitive(in: &root, path: path[...]) { target in
+            switch target {
+            case .bool, .nil:
+                target = .bool(value)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Sets an element of an array at `arrayPath` to `.fixnum(value)`, padding with `.nil` if needed.
+    /// Does not shift any existing object-link or symbol-link indices.
+    @discardableResult
+    public func setArrayElementFixnum(_ value: Int64, arrayPath: [Int], index: Int) -> Bool {
+        guard index >= 0 else { return false }
+        return mutatePrimitive(in: &root, path: arrayPath[...]) { target in
+            guard case .array(var items) = target else { return false }
+            if index >= items.count {
+                items.append(contentsOf: repeatElement(RubyMarshalNode.nil, count: index - items.count + 1))
+            }
+            switch items[index] {
+            case .fixnum, .nil:
+                items[index] = .fixnum(value)
+                target = .array(items)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Sets an element of an array at `arrayPath` to `.bool(value)`, padding with `.nil` if needed.
+    @discardableResult
+    public func setArrayElementBool(_ value: Bool, arrayPath: [Int], index: Int) -> Bool {
+        guard index >= 0 else { return false }
+        return mutatePrimitive(in: &root, path: arrayPath[...]) { target in
+            guard case .array(var items) = target else { return false }
+            if index >= items.count {
+                items.append(contentsOf: repeatElement(RubyMarshalNode.nil, count: index - items.count + 1))
+            }
+            switch items[index] {
+            case .bool, .nil:
+                items[index] = .bool(value)
+                target = .array(items)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private func mutatePrimitive(
+        in node: inout RubyMarshalNode,
+        path: ArraySlice<Int>,
+        transform: (inout RubyMarshalNode) -> Bool
+    ) -> Bool {
+        guard let head = path.first else {
+            return transform(&node)
+        }
+        let tail = path.dropFirst()
+        switch node {
+        case .array(var items):
+            guard head >= 0 && head < items.count else { return false }
+            let ok = mutatePrimitive(in: &items[head], path: tail, transform: transform)
+            if ok { node = .array(items) }
+            return ok
+        case .object(let cls, var pairs):
+            guard head >= 0 && head < pairs.count else { return false }
+            let ok = mutatePrimitive(in: &pairs[head].1, path: tail, transform: transform)
+            if ok { node = .object(classNode: cls, ivars: pairs) }
+            return ok
+        case .ivar(var inner, let iv):
+            guard head == 0 else { return false }
+            let ok = mutatePrimitive(in: &inner, path: tail, transform: transform)
+            if ok { node = .ivar(inner: inner, ivars: iv) }
+            return ok
+        case .hash(var pairs):
+            let entryIdx = head / 2
+            guard entryIdx >= 0 && entryIdx < pairs.count else { return false }
+            let ok: Bool
+            if head % 2 == 0 {
+                ok = mutatePrimitive(in: &pairs[entryIdx].0, path: tail, transform: transform)
+            } else {
+                ok = mutatePrimitive(in: &pairs[entryIdx].1, path: tail, transform: transform)
+            }
+            if ok { node = .hash(pairs) }
+            return ok
+        case .hashDefault(var pairs, var def):
+            let entryIdx = head / 2
+            let ok: Bool
+            if entryIdx >= 0 && entryIdx < pairs.count {
+                if head % 2 == 0 {
+                    ok = mutatePrimitive(in: &pairs[entryIdx].0, path: tail, transform: transform)
+                } else {
+                    ok = mutatePrimitive(in: &pairs[entryIdx].1, path: tail, transform: transform)
+                }
+            } else if head == pairs.count * 2 {
+                ok = mutatePrimitive(in: &def, path: tail, transform: transform)
+            } else {
+                return false
+            }
+            if ok { node = .hashDefault(pairs, defaultValue: def) }
+            return ok
+        case .struct(let cls, var members):
+            guard head >= 0 && head < members.count else { return false }
+            let ok = mutatePrimitive(in: &members[head].1, path: tail, transform: transform)
+            if ok { node = .struct(classNode: cls, members: members) }
+            return ok
+        case .userMarshal(let cls, var val):
+            guard head == 0 else { return false }
+            let ok = mutatePrimitive(in: &val, path: tail, transform: transform)
+            if ok { node = .userMarshal(classNode: cls, value: val) }
+            return ok
+        case .extended(let mod, var base):
+            guard head == 0 else { return false }
+            let ok = mutatePrimitive(in: &base, path: tail, transform: transform)
+            if ok { node = .extended(moduleNode: mod, base: base) }
+            return ok
+        case .userClass(let cls, var base):
+            guard head == 0 else { return false }
+            let ok = mutatePrimitive(in: &base, path: tail, transform: transform)
+            if ok { node = .userClass(classNode: cls, base: base) }
+            return ok
+        default:
+            return false
+        }
+    }
+
     public func node(at path: [Int]) -> RubyMarshalNode? {
         var current = root
         for idx in path {
@@ -292,6 +453,32 @@ public enum RubyMarshalCodec {
         writer.bytes.append(8)
         writer.writeValue(document.root)
         return Data(writer.bytes)
+    }
+
+    /// Decodes one or more concatenated Ruby Marshal 4.8 documents (used by RGSS1/2/3 save files).
+    public static func decodeStream(_ data: Data) throws -> [RubyMarshalDocument] {
+        var reader = MarshalReader(bytes: [UInt8](data))
+        var docs: [RubyMarshalDocument] = []
+        while reader.remaining >= 2 {
+            let major = try reader.readByte()
+            let minor = try reader.readByte()
+            guard major == 4 && minor == 8 else { throw RubyMarshalError.invalidHeader }
+            reader.symbols = []
+            let root = try reader.readValue()
+            docs.append(RubyMarshalDocument(root: root, symbols: reader.symbols))
+        }
+        if docs.isEmpty {
+            throw RubyMarshalError.unexpectedEOF
+        }
+        return docs
+    }
+
+    public static func encodeStream(_ documents: [RubyMarshalDocument]) -> Data {
+        var out = Data()
+        for doc in documents {
+            out.append(encode(doc))
+        }
+        return out
     }
 
     private struct MarshalReader {

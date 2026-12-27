@@ -208,6 +208,7 @@ public struct GameRecipeBackup: Codable, Equatable, Sendable {
     public var enhancementModeOverride: EnhancementMode?
     public var enhancementLimitOverride: EnhancementLimit?
     public var engineOverrides: EngineLaunchOverrides?
+    public var trainerConfig: RPGMakerTrainerConfig?
     public var isFavorite: Bool
 
     public init(from game: GameEntry) {
@@ -226,6 +227,7 @@ public struct GameRecipeBackup: Codable, Equatable, Sendable {
         self.enhancementModeOverride = game.enhancementModeOverride
         self.enhancementLimitOverride = game.enhancementLimitOverride
         self.engineOverrides = game.engineOverrides
+        self.trainerConfig = game.trainerConfig?.portableCopyForBackup()
         self.isFavorite = game.isFavorite
     }
 
@@ -246,6 +248,14 @@ public struct GameRecipeBackup: Codable, Equatable, Sendable {
         game.enhancementModeOverride = enhancementModeOverride
         game.enhancementLimitOverride = enhancementLimitOverride
         game.engineOverrides = engineOverrides
+        if let incomingTrainer = trainerConfig {
+            let preservedScripts = game.trainerConfig?.mountedScriptPaths ?? []
+            game.trainerConfig = RPGMakerTrainerConfig(
+                enableNativeDebugMode: incomingTrainer.enableNativeDebugMode,
+                enableMkxpCheatMenu: incomingTrainer.enableMkxpCheatMenu,
+                mountedScriptPaths: preservedScripts
+            )
+        }
         game.isFavorite = isFavorite
     }
 }

@@ -4,6 +4,8 @@
 
 ## 当前交接
 
+**2026-12-26 22:48 PST · Batch 2（`Playfolio v0.9.8 build 39`）完成：RPG Maker 三层融合修改器升级已落地并全量通过单测（30 个套件共 189 项测试，`1.681s`），仅本地提交（未推送 GitHub / 未发 Release）。** 涵盖：① **Layer 1 全 5 后端原生调试开关**（`WKWebView ?test`、`NW.js test`、`mkxp-z debugMode`、`EasyRPG --test-play`、`Micro-Wine test/debug/TestPlay`）；② **Layer 2A 数据库感知 MV/MZ 实时修改器**（5 标签 `常用`/`角色`/`背包`/`开关/变量`/`传送`，读取真实 `$dataSystem`/`$dataItems`/`$dataWeapons`/`$dataArmors`/`$dataMapInfos`，无敌/一击必杀/穿墙/不遇敌/强制存档/金币&经验倍率，升级 `DemoGameBuilder` v4）；③ **Layer 2B `mkxp-z` 隔离 `F8` 游戏内修改器**（纯 Ruby `playfolio_cheat.rb` 通过 `preloadScript` 注入，零写入原游戏目录，真实 `/usr/bin/ruby -c` 语法与 `god_mode` `hp=` 钩子实测通过）；④ **Layer 2C 通用离线存档编辑器**（纯 Swift `LZString` + RFC 1950 `Zlib` + 无损 Ruby Marshal 4.8 多流，覆盖 MV `.rpgsave` / MZ `.rmmzsave` / RGSS `.rvdata2`/`.rvdata`/`.rxdata` 含 `Micro-Wine`，写前强制隔离备份+二次读回校验）；⑤ **Layer 3 第三方 `.js`/`.rb` 脚本安全挂载**（复制至 `Configs/<gameID>/trainer_scripts/`，备份默认剔除本机路径，`AIFixPatchCodec` 拦截）。静态检查洁净（零 `@State`、零 `runModal(`、零 `"Safari"` 营销文案、`git diff --check` 通过）。待构建校验 `dist/Playfolio Lite.app`（`dist/Playfolio.app` 因旧进程 PID `83964` 运行中按规范不覆盖）。
+
 **2026-12-26 22:19 PST · Batch 1（`Playfolio v0.9.7 build 38`）全部落地并发布至更名后的 GitHub 仓库 [`wenkaijie27-rgb/Playfolio`](https://github.com/wenkaijie27-rgb/Playfolio)（标签 `v0.9.7` 固定于 `5345e2f`）。** Release 链接：https://github.com/wenkaijie27-rgb/Playfolio/releases/tag/v0.9.7 （旧 Release `v0.5.1`–`v0.9.6` 已全部清理，**所有历史 Git tag 完整保留**）。已完成：`Playfolio-Amber-02` 图标（4 group 合规 `Resources/Playfolio.icon` + 云端 Xcode 26.6 编译 `Resources/Assets.car` 2.1 MB）与 7 档 `AppIconStyle` 自定义；可视化 `README.md`（双版对比表 + 2 张 Mermaid 架构图）；Picktype 同源 Google `POST` 三跳容灾 + 新增 `MicrosoftWebTranslator`（Bing `/ttranslatev3`，实测 HTTP 200）；5 项全应用性能优化；**29 个套件共 182 项单测通过（`1.588s`）**。本机 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>) 已重建校验并 `lsregister -f`；[dist/Playfolio.app](dist/Playfolio.app) 因旧进程 PID `83964` 运行中按规范未覆盖。**待启动 Batch 2**：RPG Maker 三层融合修改器专项升级（原生 `F9`/`test` 开关 + 数据库感知 MV/MZ + `mkxp-z` `F8` 注入菜单 + 离线存档编辑器 + 第三方脚本挂载）。
 
 **2026-12-24 20:58 PST · `Playfolio v0.9.6 (build 37)` 已正式发布至 GitHub Releases（标签 `v0.9.6` 固定于 `8d69602`）。** Release 链接：https://github.com/wenkaijie27-rgb/HakuPlay/releases/tag/v0.9.6 （含双架构 `.dmg` / `.zip` 与 `SHA256SUMS.txt`）。本机规范包 [dist/Playfolio Lite.app](<dist/Playfolio Lite.app>)（`x86_64`, 26M, `0.9.6 build 37`, `PlayfolioGitCommit = 8d69602422e3`, `Authority=HakuPlay Local Dev`, `lsregister -f` 完成）已更新；本机 [dist/Playfolio.app](dist/Playfolio.app) 因 PID `83964` 运行中按 [APP_PROFILE.md](APP_PROFILE.md) 纪律未覆盖，退出旧进程后可本地重编或直接从 Release 更新。
@@ -86,6 +88,39 @@
 - 本文按会话追加，最近的决定优先。在本节更新摘要，历史保留原始结论和限制，后续发现用新条目纠正。历史源码差异见文末折叠附录。新记录放在「交接记录」下方。
 
 ## 交接记录
+
+### 2026-12-26 22:48 PST · Batch 2：`Playfolio v0.9.8 (build 39)` RPG Maker 三层融合修改器升级（本地提交，未推送 GitHub / 未发 Release）
+
+- **用户需求**：启动第二批——RPG Maker 三层融合修改器专项升级（Layer 1 原生调试开关、Layer 2 数据库感知 MV/MZ 修改器 + `mkxp-z` `F8` 菜单 + 离线存档编辑器、Layer 3 第三方脚本挂载）。
+- **实际变更（文件与符号）**：
+  - **核心模型、安全与备份**：新增 [RPGMakerTrainerModels.swift](Sources/HakuCore/Trainer/RPGMakerTrainerModels.swift)（`RPGMakerTrainerConfig`、`RPGMakerTrainerScriptStore`）；更新 [GameEngine.swift](Sources/HakuCore/Models/GameEngine.swift)（`GameEngine.isRPGMaker`、`GameEntry.trainerConfig`）、[GameLaunchOverrides.swift](Sources/HakuCore/Models/GameLaunchOverrides.swift)（`enableNativeDebugMode`、`enableMkxpCheatMenu`、`mountedTrainerScripts`）、[SettingsBackupCodec.swift](Sources/HakuCore/Settings/SettingsBackupCodec.swift)（导出剔除本机 `mountedScriptPaths`，恢复保留目标机已有路径）；确认 `AIFixPatchCodec` 白名单拦截 `trainerConfig` 与 `mountedScriptPaths`。
+  - **Layer 1 & Layer 2B**：新增 [RGSSCheatMenuGenerator.swift](Sources/HakuCore/Trainer/RGSSCheatMenuGenerator.swift)（纯 Ruby `playfolio_cheat.rb`，修复 `Game_Battler#hp=` 内 `PlayfolioCheatMenu.max_hp_safe_for(self)` 调用）；更新 [MicroWineManager.swift](Sources/HakuCore/Runtime/MicroWineManager.swift)（`enableDebugTestMode`、`rpgMakerWindowsDebugFlag`）与 [RuntimeLauncher.swift](Sources/HakuCore/Runtime/RuntimeLauncher.swift)（贯通全 5 后端与 `previewLaunchSummary`）。
+  - **Layer 2A & Demo v4**：升级 [NodeShimScript.swift](Sources/HakuWebRuntime/NodeShimScript.swift)（`mountedScriptContents`、`getTrainerSnapshot`、`setTrainerFlag`、`openNativeDebug`、`editActor`、`giveItem`、`teleportToMap`、懒加载幂等钩子与窗口刷新）；升级 [DemoGameBuilder.swift](Sources/HakuCore/Demo/DemoGameBuilder.swift) 至 v4；重构 [WebGameWindowController.swift](Sources/HakuWebRuntime/WebGameWindowController.swift) `TrainerPopoverView`（440pt 5 标签、零 `@State`、可见勾选态、`?test`、错误与结果分离）。
+  - **Layer 2C 离线存档编辑器**：扩展 [RubyMarshalCodec.swift](Sources/HakuCore/Localization/RubyMarshalCodec.swift)（`decodeStream`/`encodeStream`、`className`、原地无损 `setFixnum`/`setBool`/`setArrayElementFixnum`/`setArrayElementBool`）；新增 [LZStringAndZlibCodec.swift](Sources/HakuCore/Trainer/LZStringAndZlibCodec.swift)、[RPGMakerSaveEditor.swift](Sources/HakuCore/Trainer/RPGMakerSaveEditor.swift)（写前强制隔离备份+二次校验）与 [RPGMakerSaveEditorSheet.swift](Sources/HakuPlay/Views/RPGMakerSaveEditorSheet.swift)（零 `@State`）。
+  - **UI 入口与版本**：更新 [AppState.swift](Sources/HakuPlay/AppState.swift)（`saveEditorTargetGame`、`openSaveEditor`）、[ContentView.swift](Sources/HakuPlay/Views/ContentView.swift)、[LibraryView.swift](Sources/HakuPlay/Views/LibraryView.swift)（卡片右键菜单）、[HakuPlayApp.swift](Sources/HakuPlay/HakuPlayApp.swift)（`工具 → RPG Maker 离线存档编辑器...`）、[GameInspectorSheet.swift](Sources/HakuPlay/Views/GameInspectorSheet.swift)（`rpgMakerTrainerSection` + 重置覆盖清理）；版本号升至 `0.9.8 / 39`（[Info.plist](Resources/Info.plist)、[Info-Lite.plist](Resources/Info-Lite.plist)、[AppUpdateManager.swift](Sources/HakuCore/Update/AppUpdateManager.swift)）；更新 [README.md](README.md)、[PROGRESS.md](PROGRESS.md) 与 [QA_COMPUTER_USE_PROMPT.md](QA_COMPUTER_USE_PROMPT.md)（新增场景 9）。
+- **验证及限制**：
+  - 新增 [Stage17RPGMakerTrainerTests.swift](Tests/HakuCoreTests/Stage17RPGMakerTrainerTests.swift)（含真实 `/usr/bin/ruby -c`、`god_mode` `hp=` 钩子实跑、`JSContext` 驱动 Demo v4 与真实 Ruby `Marshal.load` 多流+对象链接往返验证）。
+  - 全量单测 `./scripts/test.sh --skip testLiveWineCrossoverInjectionProof`：**30 个套件共 189 项测试全部通过（`1.681s`）**。
+  - 静态红线检查：`NO_AT_STATE`、`NO_RUNMODAL`、`Safari` 仅存于 `TranslationProvider.swift` 的 Chrome UA，`git diff --check` 洁净。
+  - 限制：GUI 实机视觉验收、真实 `mkxp-z` 游戏内 `F8` 渲染与 Intel 真机实测均**未验证**（待用户在最新构建包及 Gemini Computer Use QA 中核验）；旧进程 PID `83964` 仍在运行，按规范不覆盖 `dist/Playfolio.app`。
+- **回退方法**：`git revert <batch2-commit-sha>` 即可回退本批源码改动（原游戏目录与历史存档未做任何修改）。
+- **Gate 2.0 核对记录（第五节）**：
+  - 类型：新增用户能看到的功能或工具、新增或改动设置项、换/扩展运行时接口
+  - 自己补上的配套：顶部 `工具` 菜单与卡片右键入口、无 RPG Maker 游戏时菜单置灰、`InfoHintButton` ⓘ 提示、保存前强制隔离备份与二次读回校验、失败错误与结果分离、重置覆盖同步清空 `trainerConfig`、备份剥离本机脚本路径、`AIFixPatchCodec` 安全拦截
+  - 没做到或拿不准的：真机 GUI 截图验收、`mkxp-z` 真实游戏内 `F8` 菜单实跑、Intel 真机实测未执行
+  - `A1/A6` 通过 — 证据：`HakuPlayApp.swift` `工具 → RPG Maker 离线存档编辑器...` 含 `.disabled(!appState.games.contains(where: { $0.engine.isRPGMaker }))`；`LibraryView.swift` 右键菜单
+  - `B4` 通过 — 证据：`RPGMakerSaveEditorSheet.swift` 关闭按钮绑定 `.keyboardShortcut(.escape, modifiers: [])`
+  - `C1/C2/C3/C4` 通过 — 证据：`WebGameWindowController.swift` `TrainerPopoverView` 含未进入地图提示/刷新按钮/独立错误提示条；`RPGMakerSaveEditorSheet.swift` 含加载/空/错误/重试/成功备份路径条；`RPGMakerSaveEditor.swift` 写后重新 `inspectSave` 校验
+  - `D1/D2/D3` 通过 — 证据：`Stage17RPGMakerTrainerTests.swift` `testTrainerConfigBackwardCompatibilityAndBackup`（旧 JSON 兼容、备份剔除本机路径）；`testAIFixPatchRejectsTrainerConfig`（拦截危险字段）
+  - `E3/E6/E7` 通过 — 证据：`TrainerPopoverView` 与 `RPGMakerSaveEditorSheet` 全部标签/倍率胶囊带 `checkmark.circle.fill`/`circle` + `.accessibilityAddTraits(.isSelected)`；存档编辑器顶部明示目标文件路径与自动备份说明；`InfoHintButton` 承接长说明
+  - `F1/F3` 通过 — 证据：`GameInspectorSheet.swift` 仅在 `mkxpZ` 显示 F8 菜单、仅在 `wkWebView`/`mkxpZ` 显示脚本挂载；`RPGMakerSaveEditor.swift` 遇到加密 `.rgss*a` 诚实给出警告提示
+  - `G` 未验证 — 理由：未做真实桌面窗口焦点切换与 `mkxp-z` 实机 `F8` 交互验证
+  - `H1/H2/H3` 通过 — 证据：新增界面全部走 `L10n.t`/`appState.t` 双语，图标按钮均补 `.accessibilityLabel`
+  - `I2/I6` 通过 — 证据：`SaveEditorViewModel` 读写走 `Task.detached` 脱离主线程；脚本挂载与 `playfolio_cheat.rb` 严格隔离于 `Configs/<gameID>/`；`AIFixPatchCodec` 拒绝 AI 注入脚本
+  - `J1` 通过 — 证据：`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof`（30 suites / 189 tests passed, `1.681s`）
+  - `J2` 未验证 — 原因：本轮未启动桌面 GUI / Computer Use 截图实测
+  - `J3` 已同步 — 证据：仅构建 `x86_64` 规范包 `dist/Playfolio Lite.app`（`arm64` 同源编译全过，`dist/Playfolio.app` 因 PID `83964` 运行中按规范不覆盖）
+  - `J4/J5` 通过 — 证据：已更新 `Info.plist`/`Info-Lite.plist`（`0.9.8/39`）、`AppUpdateManager.swift`、`README.md`、`PROGRESS.md`、`QA_COMPUTER_USE_PROMPT.md`、`CODEX_HANDOFF.md`
 
 ### 2026-12-26 22:19 PST · Batch 1：`Playfolio v0.9.7 (build 38)` 仓库更名、6 态液态玻璃图标、精简 Release、可视化 README、5 项性能优化与多端点在线翻译
 

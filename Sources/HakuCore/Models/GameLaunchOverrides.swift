@@ -532,6 +532,9 @@ public struct ResolvedGameLaunchConfig: Sendable, Equatable {
     public let nwjsDisableGPU: Bool
     public let nwjsIsolateUserDataDir: Bool
     public let nwjsIgnoreGPUBlocklist: Bool
+    public let enableNativeDebugMode: Bool
+    public let enableMkxpCheatMenu: Bool
+    public let mountedTrainerScripts: [String]
     public let customEnvironment: [String: String]
 }
 
@@ -698,6 +701,11 @@ public enum GameLaunchConfigResolver {
             nwjsDisableGPU: nwjs?.disableGPU ?? runtimeDefaults.nwjsDisableGPU,
             nwjsIsolateUserDataDir: nwjs?.isolateUserDataDir ?? runtimeDefaults.nwjsIsolateUserDataDir,
             nwjsIgnoreGPUBlocklist: nwjs?.ignoreGPUBlocklist ?? runtimeDefaults.nwjsIgnoreGPUBlocklist,
+            enableNativeDebugMode: game.trainerConfig?.enableNativeDebugMode ?? false,
+            enableMkxpCheatMenu: game.trainerConfig?.enableMkxpCheatMenu ?? false,
+            mountedTrainerScripts: (game.trainerConfig?.mountedScriptPaths ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty },
             customEnvironment: sanitizedCustomEnvironment(game.customEnvironment)
         )
     }

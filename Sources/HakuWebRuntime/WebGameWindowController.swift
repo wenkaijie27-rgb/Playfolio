@@ -3,6 +3,83 @@ import HakuCore
 import SwiftUI
 import WebKit
 
+public struct WebTrainerActor: Identifiable, Sendable, Equatable {
+    public let id: Int
+    public var name: String
+    public var level: Int
+    public var hp: Int
+    public var mhp: Int
+    public var mp: Int
+    public var mmp: Int
+    public var atk: Int
+    public var def: Int
+    public var mat: Int
+    public var mdf: Int
+    public var agi: Int
+    public var luk: Int
+}
+
+public struct WebTrainerSwitch: Identifiable, Sendable, Equatable {
+    public let id: Int
+    public var name: String
+    public var value: Bool
+}
+
+public struct WebTrainerVariable: Identifiable, Sendable, Equatable {
+    public let id: Int
+    public var name: String
+    public var value: Double
+}
+
+public enum WebTrainerItemKind: String, CaseIterable, Identifiable, Sendable {
+    case item
+    case weapon
+    case armor
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(_ lang: AppLanguage) -> String {
+        switch self {
+        case .item: return L10n.t("物品", "Items", lang)
+        case .weapon: return L10n.t("武器", "Weapons", lang)
+        case .armor: return L10n.t("防具", "Armors", lang)
+        }
+    }
+}
+
+public struct WebTrainerItem: Identifiable, Sendable, Equatable {
+    public let kind: WebTrainerItemKind
+    public let itemId: Int
+    public var name: String
+    public var count: Int
+    public var id: String { "\(kind.rawValue):\(itemId)" }
+}
+
+public struct WebTrainerMap: Identifiable, Sendable, Equatable {
+    public let id: Int
+    public var name: String
+}
+
+public enum WebTrainerTab: String, CaseIterable, Identifiable, Sendable {
+    case quick
+    case actors
+    case items
+    case flags
+    case teleport
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(_ lang: AppLanguage) -> String {
+        switch self {
+        case .quick: return L10n.t("常用", "Quick", lang)
+        case .actors: return L10n.t("角色", "Actors", lang)
+        case .items: return L10n.t("背包", "Items", lang)
+        case .flags: return L10n.t("开关/变量", "Flags", lang)
+        case .teleport: return L10n.t("传送", "Teleport", lang)
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class WebHUDState {
@@ -17,7 +94,36 @@ public final class WebHUDState {
     public var goldDisplay: String = "—"
     public var partyHPDisplay: String = "—"
     public var noClipEnabled: Bool = false
+    public var godModeEnabled: Bool = false
+    public var oneHitKillEnabled: Bool = false
+    public var noEncounterEnabled: Bool = false
+    public var forceSaveEnabled: Bool = false
+    public var goldMultiplier: Int = 1
+    public var expMultiplier: Int = 1
+    public var canOpenDebug: Bool = false
+    public var inTitleOrLoading: Bool = false
     public var trainerSupported: Bool = false
+    public var trainerTab: WebTrainerTab = .quick
+    public var trainerActors: [WebTrainerActor] = []
+    public var trainerSwitches: [WebTrainerSwitch] = []
+    public var trainerVariables: [WebTrainerVariable] = []
+    public var trainerItems: [WebTrainerItem] = []
+    public var trainerMaps: [WebTrainerMap] = []
+    public var currentMapId: Int = 0
+    public var playerX: Int = 0
+    public var playerY: Int = 0
+    public var trainerItemCategory: WebTrainerItemKind = .item
+    public var trainerItemQuery: String = ""
+    public var trainerFlagSegmentIsSwitch: Bool = true
+    public var trainerFlagQuery: String = ""
+    public var trainerShowUnnamedFlags: Bool = false
+    public var trainerMapQuery: String = ""
+    public var trainerTeleportXText: String = "0"
+    public var trainerTeleportYText: String = "0"
+    public var trainerActorLevelDrafts: [Int: String] = [:]
+    public var trainerVarDrafts: [Int: String] = [:]
+    public var trainerFeedbackMessage: String = ""
+    public var trainerFeedbackIsError: Bool = false
     public var statusNote: String = ""
     public var showSpeedPopover: Bool = false
     public var showVolumePopover: Bool = false
@@ -86,6 +192,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
     private let onFPSMeasured: ((Double) -> Void)?
     private let onDiagnosticLog: (@Sendable (String) -> Void)?
     private let onWindowClosed: (TimeInterval) -> Void
+    private let enableDebugTestMode: Bool
     private let startedAt = Date()
 
     private var processingLimit: EnhancementLimit = .window
@@ -111,6 +218,8 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         enableMissingImageGuard: Bool = true,
         enableAudioSiblingFallback: Bool = true,
         customUserScript: String? = nil,
+        enableDebugTestMode: Bool = false,
+        mountedScriptPaths: [String] = [],
         onOpenOCROverlay: @escaping (NSWindow?) -> Void,
         onAudioSpeedChanged: ((Double, Double, Bool) -> Void)? = nil,
         onFPSMeasured: ((Double) -> Void)? = nil,
@@ -122,6 +231,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         self.saveDirectoryURL = saveDirectoryURL
         self.mtoolDictionary = mtoolDictionary
         self.autoSnapshotBeforeTrainer = autoSnapshotBeforeTrainer
+        self.enableDebugTestMode = enableDebugTestMode
         self.onOpenOCROverlay = onOpenOCROverlay
         self.onAudioSpeedChanged = onAudioSpeedChanged
         self.onFPSMeasured = onFPSMeasured
@@ -151,6 +261,17 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         }()
         let entryRel = game.entryRelativePath ?? "index.html"
         let entryAbsPath = game.rootURL.appendingPathComponent(entryRel).path
+        let loadedMountedScripts: [(name: String, source: String)] = mountedScriptPaths.compactMap { rawPath in
+            guard rawPath.lowercased().hasSuffix(".js") else { return nil }
+            let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = (attrs[.size] as? NSNumber)?.int64Value,
+                  size > 0, size <= 2_000_000,
+                  let source = try? String(contentsOf: url, encoding: .utf8) else {
+                return nil
+            }
+            return (name: url.lastPathComponent, source: source)
+        }
         let shimSource = NodeShimScript.buildDocumentStartScript(
             initialTranslationEnabled: false,
             initialSpeed: self.hudState.speedMultiplier,
@@ -165,7 +286,8 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
             manifestJSON: manifestJSON,
             entryFilename: entryAbsPath,
             gameRootPath: game.rootURL.path,
-            customUserScript: customUserScript
+            customUserScript: customUserScript,
+            mountedScriptContents: loadedMountedScripts
         )
 
         self.schemeHandler = GameSchemeHandler(
@@ -248,6 +370,21 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
             },
             onSetNoClip: { [weak self] enabled in
                 self?.setNoClip(enabled)
+            },
+            onSetTrainerFlag: { [weak self] key, val in
+                self?.setTrainerFlag(key: key, value: val)
+            },
+            onOpenNativeDebug: { [weak self] in
+                self?.openNativeDebug()
+            },
+            onEditActor: { [weak self] actorId, op, payload in
+                self?.editActor(actorId: actorId, op: op, payload: payload)
+            },
+            onGiveItem: { [weak self] kind, itemId, delta in
+                self?.giveItem(kind: kind, itemId: itemId, delta: delta)
+            },
+            onTeleport: { [weak self] mapId, x, y in
+                self?.teleportToMap(mapId: mapId, x: x, y: y)
             },
             onCreateSnapshot: { [weak self] label in
                 self?.createSnapshot(label: label)
@@ -481,7 +618,8 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
     private func loadEntry() {
         let entry = game.entryRelativePath ?? "index.html"
         let encoded = entry.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entry
-        if let url = URL(string: "\(GameSchemeHandler.scheme)://game/\(encoded)") {
+        let query = enableDebugTestMode ? "?test" : ""
+        if let url = URL(string: "\(GameSchemeHandler.scheme)://game/\(encoded)\(query)") {
             webView.load(URLRequest(url: url))
         }
     }
@@ -554,58 +692,240 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         reloadSnapshots()
     }
 
+    private func setTrainerFeedback(_ message: String, isError: Bool) {
+        hudState.trainerFeedbackMessage = message
+        hudState.trainerFeedbackIsError = isError
+    }
+
     private func refreshTrainer() {
-        let varId = Int(hudState.variableIDText) ?? 1
-        let switchId = Int(hudState.switchIDText) ?? 1
-        safeEvaluate("return (window.__HAKU__ && window.__HAKU__.getTrainerState(\(varId), \(switchId))) || null;") { [weak self] result, _ in
-            guard let self, let dict = result as? [String: Any] else { return }
+        safeEvaluate("return (window.__HAKU__ && window.__HAKU__.getTrainerSnapshot()) || null;") { [weak self] result, error in
+            guard let self else { return }
+            if let error {
+                self.setTrainerFeedback(error.localizedDescription, isError: true)
+                return
+            }
+            guard let dict = result as? [String: Any] else { return }
             let supported = (dict["supported"] as? Bool) ?? false
+            let inTitle = (dict["inTitleOrLoading"] as? Bool) ?? !supported
             let gold = (dict["gold"] as? NSNumber)?.intValue ?? 0
-            let varVal = (dict["varValue"] as? NSNumber)?.doubleValue ?? 0
-            let switchVal = (dict["switchValue"] as? Bool) ?? false
-            let noClip = (dict["noClip"] as? Bool) ?? false
-            let hpText = (dict["partyHP"] as? String) ?? "—"
             self.hudState.trainerSupported = supported
-            self.hudState.goldDisplay = supported ? "\(gold) G" : "N/A"
-            self.hudState.variableValueText = varVal.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(varVal))" : "\(varVal)"
-            self.hudState.switchState = switchVal
-            self.hudState.noClipEnabled = noClip
-            self.hudState.partyHPDisplay = hpText
+            self.hudState.inTitleOrLoading = inTitle
+            self.hudState.goldDisplay = supported ? "\(gold) G" : "—"
+            self.hudState.canOpenDebug = (dict["canOpenDebug"] as? Bool) ?? false
+            self.hudState.currentMapId = (dict["currentMapId"] as? NSNumber)?.intValue ?? 0
+            self.hudState.playerX = (dict["playerX"] as? NSNumber)?.intValue ?? 0
+            self.hudState.playerY = (dict["playerY"] as? NSNumber)?.intValue ?? 0
+
+            if let flags = dict["flags"] as? [String: Any] {
+                self.hudState.godModeEnabled = (flags["godMode"] as? Bool) ?? false
+                self.hudState.oneHitKillEnabled = (flags["oneHitKill"] as? Bool) ?? false
+                self.hudState.noClipEnabled = (flags["noClip"] as? Bool) ?? false
+                self.hudState.noEncounterEnabled = (flags["noEncounter"] as? Bool) ?? false
+                self.hudState.forceSaveEnabled = (flags["forceSave"] as? Bool) ?? false
+                self.hudState.goldMultiplier = (flags["goldMult"] as? NSNumber)?.intValue ?? 1
+                self.hudState.expMultiplier = (flags["expMult"] as? NSNumber)?.intValue ?? 1
+            }
+
+            if let rawActors = dict["actors"] as? [[String: Any]] {
+                let parsed = rawActors.map { a in
+                    WebTrainerActor(
+                        id: (a["id"] as? NSNumber)?.intValue ?? 0,
+                        name: (a["name"] as? String) ?? "Actor",
+                        level: (a["level"] as? NSNumber)?.intValue ?? 1,
+                        hp: (a["hp"] as? NSNumber)?.intValue ?? 0,
+                        mhp: (a["mhp"] as? NSNumber)?.intValue ?? 1,
+                        mp: (a["mp"] as? NSNumber)?.intValue ?? 0,
+                        mmp: (a["mmp"] as? NSNumber)?.intValue ?? 0,
+                        atk: (a["atk"] as? NSNumber)?.intValue ?? 0,
+                        def: (a["def"] as? NSNumber)?.intValue ?? 0,
+                        mat: (a["mat"] as? NSNumber)?.intValue ?? 0,
+                        mdf: (a["mdf"] as? NSNumber)?.intValue ?? 0,
+                        agi: (a["agi"] as? NSNumber)?.intValue ?? 0,
+                        luk: (a["luk"] as? NSNumber)?.intValue ?? 0
+                    )
+                }
+                self.hudState.trainerActors = parsed
+                if let first = parsed.first {
+                    self.hudState.partyHPDisplay = "\(first.hp)/\(first.mhp)"
+                } else {
+                    self.hudState.partyHPDisplay = "—"
+                }
+                for actor in parsed {
+                    if self.hudState.trainerActorLevelDrafts[actor.id] == nil {
+                        self.hudState.trainerActorLevelDrafts[actor.id] = "\(actor.level)"
+                    }
+                }
+            } else {
+                self.hudState.trainerActors = []
+                self.hudState.partyHPDisplay = "—"
+            }
+
+            if let rawSwitches = dict["switches"] as? [[String: Any]] {
+                self.hudState.trainerSwitches = rawSwitches.compactMap { s in
+                    guard let id = (s["id"] as? NSNumber)?.intValue else { return nil }
+                    return WebTrainerSwitch(
+                        id: id,
+                        name: (s["name"] as? String) ?? "",
+                        value: (s["value"] as? Bool) ?? false
+                    )
+                }
+            }
+            if let rawVars = dict["variables"] as? [[String: Any]] {
+                let vars = rawVars.compactMap { v -> WebTrainerVariable? in
+                    guard let id = (v["id"] as? NSNumber)?.intValue else { return nil }
+                    return WebTrainerVariable(
+                        id: id,
+                        name: (v["name"] as? String) ?? "",
+                        value: (v["value"] as? NSNumber)?.doubleValue ?? 0
+                    )
+                }
+                self.hudState.trainerVariables = vars
+                for v in vars {
+                    self.hudState.trainerVarDrafts[v.id] = v.value.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(v.value))" : "\(v.value)"
+                }
+            }
+            if let rawItems = dict["items"] as? [[String: Any]] {
+                self.hudState.trainerItems = rawItems.compactMap { it in
+                    guard let id = (it["id"] as? NSNumber)?.intValue,
+                          let kindRaw = it["kind"] as? String,
+                          let kind = WebTrainerItemKind(rawValue: kindRaw) else { return nil }
+                    return WebTrainerItem(
+                        kind: kind,
+                        itemId: id,
+                        name: (it["name"] as? String) ?? "",
+                        count: (it["count"] as? NSNumber)?.intValue ?? 0
+                    )
+                }
+            }
+            if let rawMaps = dict["maps"] as? [[String: Any]] {
+                self.hudState.trainerMaps = rawMaps.compactMap { mp in
+                    guard let id = (mp["id"] as? NSNumber)?.intValue else { return nil }
+                    return WebTrainerMap(id: id, name: (mp["name"] as? String) ?? "")
+                }
+            }
         }
     }
 
     private func setGold(_ amount: Int) {
         createPreTrainerBackupIfNeeded()
-        safeEvaluate("window.__HAKU__ && window.__HAKU__.setGold(\(amount));") { [weak self] _, _ in
-            self?.refreshTrainer()
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.setGold(\(amount)) : false;") { [weak self] res, _ in
+            guard let self else { return }
+            let ok = (res as? Bool) ?? false
+            self.setTrainerFeedback(
+                ok ? L10n.t("已将金币设置为 \(amount) G", "Set Gold to \(amount) G", self.hudState.language)
+                   : L10n.t("未能写入金币（当前画面尚未就绪）", "Could not update Gold (game scene not ready)", self.hudState.language),
+                isError: !ok
+            )
+            self.refreshTrainer()
         }
     }
 
     private func setVariable(id: Int, value: Double) {
         createPreTrainerBackupIfNeeded()
-        safeEvaluate("window.__HAKU__ && window.__HAKU__.setVariable(\(id), \(value));") { [weak self] _, _ in
-            self?.refreshTrainer()
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.setVariable(\(id), \(value)) : false;") { [weak self] res, _ in
+            guard let self else { return }
+            let ok = (res as? Bool) ?? false
+            self.setTrainerFeedback(
+                ok ? L10n.t("已写入变量 [\(id)]", "Updated Variable [\(id)]", self.hudState.language)
+                   : L10n.t("写入变量失败", "Variable update failed", self.hudState.language),
+                isError: !ok
+            )
+            self.refreshTrainer()
         }
     }
 
     private func setSwitch(id: Int, value: Bool) {
         createPreTrainerBackupIfNeeded()
-        safeEvaluate("window.__HAKU__ && window.__HAKU__.setSwitch(\(id), \(value ? "true" : "false"));") { [weak self] _, _ in
-            self?.refreshTrainer()
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.setSwitch(\(id), \(value ? "true" : "false")) : false;") { [weak self] res, _ in
+            guard let self else { return }
+            let ok = (res as? Bool) ?? false
+            self.setTrainerFeedback(
+                ok ? L10n.t("开关 [\(id)] → \(value ? "ON" : "OFF")", "Switch [\(id)] → \(value ? "ON" : "OFF")", self.hudState.language)
+                   : L10n.t("切换开关失败", "Switch update failed", self.hudState.language),
+                isError: !ok
+            )
+            self.refreshTrainer()
         }
     }
 
     private func healParty() {
         createPreTrainerBackupIfNeeded()
-        safeEvaluate("window.__HAKU__ && window.__HAKU__.healParty();") { [weak self] _, _ in
-            self?.refreshTrainer()
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.healParty() : false;") { [weak self] res, _ in
+            guard let self else { return }
+            let ok = (res as? Bool) ?? false
+            self.setTrainerFeedback(
+                ok ? L10n.t("已恢复全队 HP/MP", "Party fully healed", self.hudState.language)
+                   : L10n.t("全队恢复失败", "Heal failed", self.hudState.language),
+                isError: !ok
+            )
+            self.refreshTrainer()
         }
     }
 
     private func setNoClip(_ enabled: Bool) {
+        setTrainerFlag(key: "noClip", value: enabled ? "true" : "false")
+    }
+
+    private func setTrainerFlag(key: String, value: String) {
         createPreTrainerBackupIfNeeded()
-        safeEvaluate("window.__HAKU__ && window.__HAKU__.setNoClip(\(enabled ? "true" : "false"));") { [weak self] _, _ in
-            self?.refreshTrainer()
+        let safeKey = key.replacingOccurrences(of: "'", with: "")
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.setTrainerFlag('\(safeKey)', \(value)) : { ok: false, message: 'Bridge missing' };") { [weak self] res, _ in
+            guard let self else { return }
+            let dict = res as? [String: Any]
+            let ok = (dict?["ok"] as? Bool) ?? false
+            let msg = (dict?["message"] as? String) ?? ""
+            self.setTrainerFeedback(msg.isEmpty ? (ok ? "OK" : "Failed") : msg, isError: !ok)
+            self.refreshTrainer()
+        }
+    }
+
+    private func openNativeDebug() {
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.openNativeDebug() : { ok: false, message: 'Bridge missing' };") { [weak self] res, _ in
+            guard let self else { return }
+            let dict = res as? [String: Any]
+            let ok = (dict?["ok"] as? Bool) ?? false
+            let msg = (dict?["message"] as? String) ?? ""
+            self.setTrainerFeedback(msg, isError: !ok)
+            if ok {
+                self.hudState.showTrainerPopover = false
+            }
+        }
+    }
+
+    private func editActor(actorId: Int, op: String, payload: String) {
+        createPreTrainerBackupIfNeeded()
+        let safeOp = op.replacingOccurrences(of: "'", with: "")
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.editActor(\(actorId), '\(safeOp)', \(payload)) : { ok: false, message: 'Bridge missing' };") { [weak self] res, _ in
+            guard let self else { return }
+            let dict = res as? [String: Any]
+            let ok = (dict?["ok"] as? Bool) ?? false
+            let msg = (dict?["message"] as? String) ?? ""
+            self.setTrainerFeedback(msg, isError: !ok)
+            self.refreshTrainer()
+        }
+    }
+
+    private func giveItem(kind: WebTrainerItemKind, itemId: Int, delta: Int) {
+        createPreTrainerBackupIfNeeded()
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.giveItem('\(kind.rawValue)', \(itemId), \(delta)) : { ok: false, message: 'Bridge missing' };") { [weak self] res, _ in
+            guard let self else { return }
+            let dict = res as? [String: Any]
+            let ok = (dict?["ok"] as? Bool) ?? false
+            let msg = (dict?["message"] as? String) ?? ""
+            self.setTrainerFeedback(msg, isError: !ok)
+            self.refreshTrainer()
+        }
+    }
+
+    private func teleportToMap(mapId: Int, x: Int, y: Int) {
+        createPreTrainerBackupIfNeeded()
+        safeEvaluate("return window.__HAKU__ ? window.__HAKU__.teleportToMap(\(mapId), \(x), \(y)) : { ok: false, message: 'Bridge missing' };") { [weak self] res, _ in
+            guard let self else { return }
+            let dict = res as? [String: Any]
+            let ok = (dict?["ok"] as? Bool) ?? false
+            let msg = (dict?["message"] as? String) ?? ""
+            self.setTrainerFeedback(msg, isError: !ok)
+            self.refreshTrainer()
         }
     }
 
@@ -703,6 +1023,11 @@ private struct WebRuntimeContainerView: View {
     let onSetSwitch: (Int, Bool) -> Void
     let onHealParty: () -> Void
     let onSetNoClip: (Bool) -> Void
+    let onSetTrainerFlag: (String, String) -> Void
+    let onOpenNativeDebug: () -> Void
+    let onEditActor: (Int, String, String) -> Void
+    let onGiveItem: (WebTrainerItemKind, Int, Int) -> Void
+    let onTeleport: (Int, Int, Int) -> Void
     let onCreateSnapshot: (String) -> Void
     let onRestoreSnapshot: (SaveSnapshot) -> Void
     let onDeleteSnapshot: (SaveSnapshot) -> Void
@@ -802,7 +1127,12 @@ private struct WebRuntimeContainerView: View {
                         onSetVariable: onSetVariable,
                         onSetSwitch: onSetSwitch,
                         onHealParty: onHealParty,
-                        onSetNoClip: onSetNoClip
+                        onSetNoClip: onSetNoClip,
+                        onSetTrainerFlag: onSetTrainerFlag,
+                        onOpenNativeDebug: onOpenNativeDebug,
+                        onEditActor: onEditActor,
+                        onGiveItem: onGiveItem,
+                        onTeleport: onTeleport
                     )
                 }
 
@@ -1099,15 +1429,20 @@ private struct TrainerPopoverView: View {
     let onSetSwitch: (Int, Bool) -> Void
     let onHealParty: () -> Void
     let onSetNoClip: (Bool) -> Void
+    let onSetTrainerFlag: (String, String) -> Void
+    let onOpenNativeDebug: () -> Void
+    let onEditActor: (Int, String, String) -> Void
+    let onGiveItem: (WebTrainerItemKind, Int, Int) -> Void
+    let onTeleport: (Int, Int, Int) -> Void
 
     private var lang: AppLanguage { hudState.language }
     private func t(_ zh: String, _ en: String) -> String { L10n.t(zh, en, lang) }
 
     var body: some View {
         GlassEffectContainer(spacing: 10) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(t("RPG Maker 修改器", "RPG Maker MV / MZ Trainer"))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(t("RPG Maker 实时修改器", "RPG Maker Live Trainer"))
                         .font(.headline)
                     Spacer()
                     Button {
@@ -1117,104 +1452,519 @@ private struct TrainerPopoverView: View {
                     }
                     .buttonStyle(.glass)
                     .controlSize(.mini)
+                    .accessibilityLabel(t("刷新数据库状态", "Refresh trainer state"))
+                }
+
+                if !hudState.trainerFeedbackMessage.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: hudState.trainerFeedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(hudState.trainerFeedbackIsError ? .orange : .green)
+                            .font(.caption2)
+                        Text(hudState.trainerFeedbackMessage)
+                            .font(.caption2)
+                            .foregroundStyle(hudState.trainerFeedbackIsError ? .orange : .secondary)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            hudState.trainerFeedbackMessage = ""
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("清除提示", "Dismiss message"))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        (hudState.trainerFeedbackIsError ? Color.orange : Color.green).opacity(0.1),
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
                 }
 
                 if hudState.trainerSupported {
-                    HStack(spacing: 8) {
-                        Button {
-                            onHealParty()
-                        } label: {
-                            Label(t("全队满状态 (\(hudState.partyHPDisplay))", "Heal Party (\(hudState.partyHPDisplay))"), systemImage: "heart.fill")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
-                        .tint(.green)
-
-                        Spacer()
-
-                        Toggle(t("穿墙", "No-Clip"), isOn: Binding(
-                            get: { hudState.noClipEnabled },
-                            set: { onSetNoClip($0) }
-                        ))
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("\(t("金币 · 当前", "Gold · Current")): \(hudState.goldDisplay)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            TextField("Gold", text: $hudState.customGoldText)
-                                .textFieldStyle(.roundedBorder)
-                            Button(t("设置金币", "Set Gold")) {
-                                if let val = Int(hudState.customGoldText) {
-                                    onSetGold(val)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(WebTrainerTab.allCases) { tab in
+                                trainerPill(
+                                    title: tab.localizedTitle(lang),
+                                    selected: hudState.trainerTab == tab
+                                ) {
+                                    hudState.trainerTab = tab
                                 }
                             }
-                            .buttonStyle(.glassProminent)
-                            .controlSize(.small)
                         }
                     }
 
-                    Divider()
+                    Divider().opacity(0.35)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Variable ($gameVariables)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            TextField("ID", text: $hudState.variableIDText)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 56)
-                            TextField("Value", text: $hudState.variableValueText)
-                                .textFieldStyle(.roundedBorder)
-                            Button(t("写入", "Set")) {
-                                if let id = Int(hudState.variableIDText),
-                                   let val = Double(hudState.variableValueText) {
-                                    onSetVariable(id, val)
-                                }
-                            }
-                            .buttonStyle(.glass)
-                            .controlSize(.small)
-                        }
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Switch ($gameSwitches)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            TextField("ID", text: $hudState.switchIDText)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 56)
-                            Toggle("ON", isOn: $hudState.switchState)
-                                .toggleStyle(.switch)
-                                .controlSize(.mini)
-                            Spacer()
-                            Button(t("应用", "Apply")) {
-                                if let id = Int(hudState.switchIDText) {
-                                    onSetSwitch(id, hudState.switchState)
-                                }
-                            }
-                            .buttonStyle(.glass)
-                            .controlSize(.small)
-                        }
+                    switch hudState.trainerTab {
+                    case .quick:
+                        quickTabContent
+                    case .actors:
+                        actorsTabContent
+                    case .items:
+                        itemsTabContent
+                    case .flags:
+                        flagsTabContent
+                    case .teleport:
+                        teleportTabContent
                     }
                 } else {
-                    Text(t("当前画面未检测到 $gameParty / $gameVariables 对象。", "No active $gameParty / $gameVariables detected in this scene."))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(
+                            t("当前画面尚未进入游玩状态", "Game scene is not ready yet"),
+                            systemImage: "hourglass"
+                        )
+                        .font(.callout.weight(.medium))
+                        Text(
+                            t(
+                                "在标题画面或读条时无法修改角色与背包；请进入地图或读档后点击右上角刷新按钮。",
+                                "Actors, switches, variables, and items are unavailable on the title screen. Enter a map or load a save, then click Refresh."
+                            )
+                        )
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        Button {
+                            onRefresh()
+                        } label: {
+                            Label(t("立即重试", "Refresh Now"), systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 12)
                 }
             }
             .padding(14)
-            .frame(width: 320)
+            .frame(width: 440)
+            .frame(minHeight: hudState.trainerSupported ? 430 : 180, maxHeight: 540)
         }
+    }
+
+    @ViewBuilder
+    private var quickTabContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Button {
+                        onHealParty()
+                    } label: {
+                        Label(t("全队回满 (\(hudState.partyHPDisplay))", "Heal Party (\(hudState.partyHPDisplay))"), systemImage: "heart.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                    .tint(.green)
+
+                    Spacer()
+
+                    Button {
+                        onOpenNativeDebug()
+                    } label: {
+                        Label(t("打开原生 F9 调试", "Open F9 Debug"), systemImage: "ladybug.fill")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!hudState.canOpenDebug)
+                    .help(hudState.canOpenDebug
+                          ? t("唤起引擎原生 Scene_Debug 界面", "Push native Scene_Debug window")
+                          : t("当前游戏未暴露 Scene_Debug 对象", "Scene_Debug is not exposed by this game"))
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(t("金币 · 当前", "Gold · Current")): \(hudState.goldDisplay)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        TextField("Gold", text: $hudState.customGoldText)
+                            .textFieldStyle(.roundedBorder)
+                        Button(t("设置", "Set")) {
+                            if let val = Int(hudState.customGoldText) {
+                                onSetGold(val)
+                            }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.small)
+                        Button("+10k") {
+                            let cur = Int(hudState.goldDisplay.replacingOccurrences(of: " G", with: "")) ?? 0
+                            onSetGold(cur + 10_000)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                Divider().opacity(0.35)
+
+                VStack(spacing: 8) {
+                    Toggle(t("无敌模式（全队不扣血）", "God Mode (Party Invincible)"), isOn: Binding(
+                        get: { hudState.godModeEnabled },
+                        set: { onSetTrainerFlag("godMode", $0 ? "true" : "false") }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    Toggle(t("一击必杀（对敌人造成致命伤害）", "One-Hit Kill"), isOn: Binding(
+                        get: { hudState.oneHitKillEnabled },
+                        set: { onSetTrainerFlag("oneHitKill", $0 ? "true" : "false") }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    Toggle(t("穿墙通行（No-Clip）", "No-Clip (Walk Through Walls)"), isOn: Binding(
+                        get: { hudState.noClipEnabled },
+                        set: { onSetNoClip($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    Toggle(t("关闭随机遇敌", "No Random Encounters"), isOn: Binding(
+                        get: { hudState.noEncounterEnabled },
+                        set: { onSetTrainerFlag("noEncounter", $0 ? "true" : "false") }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    Toggle(t("强制随时存档", "Force Save Anywhere"), isOn: Binding(
+                        get: { hudState.forceSaveEnabled },
+                        set: { onSetTrainerFlag("forceSave", $0 ? "true" : "false") }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+
+                Divider().opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(t("金币获取倍率", "Gold Gain Multiplier"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach([1, 2, 5, 10], id: \.self) { m in
+                            trainerPill(title: "\(m)×", selected: hudState.goldMultiplier == m) {
+                                onSetTrainerFlag("goldMult", "\(m)")
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(t("经验获取倍率", "EXP Gain Multiplier"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach([1, 2, 5, 10], id: \.self) { m in
+                            trainerPill(title: "\(m)×", selected: hudState.expMultiplier == m) {
+                                onSetTrainerFlag("expMult", "\(m)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actorsTabContent: some View {
+        if hudState.trainerActors.isEmpty {
+            Text(t("当前队伍暂无角色。", "No party actors found."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 12)
+        } else {
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(hudState.trainerActors) { actor in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("\(actor.name)  ·  Lv.\(actor.level)")
+                                    .font(.callout.weight(.semibold))
+                                Spacer()
+                                Button(t("回满", "Heal")) {
+                                    onEditActor(actor.id, "heal", "{}")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            Text("HP \(actor.hp)/\(actor.mhp) · MP \(actor.mp)/\(actor.mmp)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text("ATK \(actor.atk) · DEF \(actor.def) · MAT \(actor.mat) · MDF \(actor.mdf) · AGI \(actor.agi) · LUK \(actor.luk)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Text(t("等级:", "Lv:"))
+                                    .font(.caption2)
+                                TextField("Lv", text: Binding(
+                                    get: { hudState.trainerActorLevelDrafts[actor.id] ?? "\(actor.level)" },
+                                    set: { hudState.trainerActorLevelDrafts[actor.id] = $0 }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 54)
+                                Button(t("应用", "Set")) {
+                                    if let lv = Int(hudState.trainerActorLevelDrafts[actor.id] ?? "") {
+                                        onEditActor(actor.id, "setLevel", "{ level: \(lv) }")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                Spacer()
+                                Button(t("ATK/DEF +50", "ATK/DEF +50")) {
+                                    onEditActor(actor.id, "addParam", "{ paramId: 2, delta: 50 }")
+                                    onEditActor(actor.id, "addParam", "{ paramId: 3, delta: 50 }")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                Button(t("MHP +500", "MHP +500")) {
+                                    onEditActor(actor.id, "addParam", "{ paramId: 0, delta: 500 }")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var itemsTabContent: some View {
+        let query = hudState.trainerItemQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = hudState.trainerItems.filter { item in
+            guard item.kind == hudState.trainerItemCategory else { return false }
+            if query.isEmpty { return true }
+            return item.name.lowercased().contains(query) || "\(item.itemId)".contains(query)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(WebTrainerItemKind.allCases) { kind in
+                    trainerPill(title: kind.localizedTitle(lang), selected: hudState.trainerItemCategory == kind) {
+                        hudState.trainerItemCategory = kind
+                    }
+                }
+            }
+            TextField(t("搜索名称或 ID...", "Search name or ID..."), text: $hudState.trainerItemQuery)
+                .textFieldStyle(.roundedBorder)
+
+            if filtered.isEmpty {
+                Text(t("未找到匹配项（部分游戏可能尚未加载 $dataItems）。", "No matching items found."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(filtered.prefix(250)) { item in
+                            HStack(spacing: 6) {
+                                Text(String(format: "#%03d", item.itemId))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Text(item.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("×\(item.count)")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(item.count > 0 ? Color.accentColor : .secondary)
+                                Button("+1") { onGiveItem(item.kind, item.itemId, 1) }
+                                    .buttonStyle(.bordered).controlSize(.mini)
+                                Button("+10") { onGiveItem(item.kind, item.itemId, 10) }
+                                    .buttonStyle(.bordered).controlSize(.mini)
+                                Button("+99") { onGiveItem(item.kind, item.itemId, 99) }
+                                    .buttonStyle(.bordered).controlSize(.mini)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var flagsTabContent: some View {
+        let query = hudState.trainerFlagQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                trainerPill(title: t("开关", "Switches"), selected: hudState.trainerFlagSegmentIsSwitch) {
+                    hudState.trainerFlagSegmentIsSwitch = true
+                }
+                trainerPill(title: t("变量", "Variables"), selected: !hudState.trainerFlagSegmentIsSwitch) {
+                    hudState.trainerFlagSegmentIsSwitch = false
+                }
+                Spacer()
+                Toggle(t("显示未命名", "Unnamed"), isOn: $hudState.trainerShowUnnamedFlags)
+                    .toggleStyle(.checkbox)
+                    .font(.caption2)
+            }
+            TextField(t("按名称或 ID 搜索...", "Search by name or ID..."), text: $hudState.trainerFlagQuery)
+                .textFieldStyle(.roundedBorder)
+
+            if hudState.trainerFlagSegmentIsSwitch {
+                let list = hudState.trainerSwitches.filter { sw in
+                    if !hudState.trainerShowUnnamedFlags && sw.name.isEmpty && !sw.value { return false }
+                    if query.isEmpty { return true }
+                    return sw.name.lowercased().contains(query) || "\(sw.id)".contains(query)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(list.prefix(300)) { sw in
+                            HStack(spacing: 8) {
+                                Text(String(format: "#%03d", sw.id))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Text(sw.name.isEmpty ? t("(未命名)", "(unnamed)") : sw.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { sw.value },
+                                    set: { onSetSwitch(sw.id, $0) }
+                                ))
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                                .accessibilityLabel("\(sw.name.isEmpty ? "Switch \(sw.id)" : sw.name)")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            } else {
+                let list = hudState.trainerVariables.filter { vr in
+                    if !hudState.trainerShowUnnamedFlags && vr.name.isEmpty && vr.value == 0 { return false }
+                    if query.isEmpty { return true }
+                    return vr.name.lowercased().contains(query) || "\(vr.id)".contains(query)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(list.prefix(300)) { vr in
+                            HStack(spacing: 6) {
+                                Text(String(format: "#%03d", vr.id))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Text(vr.name.isEmpty ? t("(未命名)", "(unnamed)") : vr.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                TextField("0", text: Binding(
+                                    get: { hudState.trainerVarDrafts[vr.id] ?? "\(Int(vr.value))" },
+                                    set: { hudState.trainerVarDrafts[vr.id] = $0 }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospacedDigit())
+                                .frame(width: 72)
+                                Button(t("写入", "Set")) {
+                                    if let val = Double(hudState.trainerVarDrafts[vr.id] ?? "") {
+                                        onSetVariable(vr.id, val)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var teleportTabContent: some View {
+        let query = hudState.trainerMapQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = hudState.trainerMaps.filter { mp in
+            query.isEmpty || mp.name.lowercased().contains(query) || "\(mp.id)".contains(query)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(t("当前位置：", "Current:"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("Map #\(hudState.currentMapId) (\(hudState.playerX), \(hudState.playerY))")
+                    .font(.caption.monospacedDigit())
+                Spacer()
+                Text("X:")
+                    .font(.caption2)
+                TextField("0", text: $hudState.trainerTeleportXText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 44)
+                Text("Y:")
+                    .font(.caption2)
+                TextField("0", text: $hudState.trainerTeleportYText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 44)
+            }
+            TextField(t("搜索地图名称或 ID...", "Search map name or ID..."), text: $hudState.trainerMapQuery)
+                .textFieldStyle(.roundedBorder)
+
+            if filtered.isEmpty {
+                Text(t("未获取到地图列表（$dataMapInfos）。", "No maps found in $dataMapInfos."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(filtered.prefix(250)) { mp in
+                            HStack(spacing: 8) {
+                                Text(String(format: "#%03d", mp.id))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Text(mp.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button(t("传送", "Warp")) {
+                                    let tx = Int(hudState.trainerTeleportXText) ?? 0
+                                    let ty = Int(hudState.trainerTeleportYText) ?? 0
+                                    onTeleport(mp.id, tx, ty)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trainerPill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 10))
+                Text(title)
+                    .font(.caption2.weight(selected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .foregroundStyle(selected ? .primary : .secondary)
+            .background(selected ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(selected ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(selected ? t("已选中", "Selected") : "")
     }
 }
 

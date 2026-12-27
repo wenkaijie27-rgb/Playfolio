@@ -287,6 +287,9 @@ struct ContentView: View {
         .sheet(item: $state.inspectingGame) { game in
             GameInspectorSheet(game: game)
         }
+        .sheet(item: $state.saveEditorTargetGame) { game in
+            RPGMakerSaveEditorSheet(game: game, saveManager: appState.saveManager)
+        }
         .sheet(item: $state.viewingSessionLogs) { session in
             LogViewerSheet(session: session)
         }

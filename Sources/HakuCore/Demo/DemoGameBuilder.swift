@@ -3,7 +3,7 @@ import Foundation
 /// Builds a self-contained RPG Maker MV-compatible interactive demo game so users can immediately
 /// test WKWebView runtime, synchronous Node `fs` saving, speed multiplier, trainer controls, MTool hooks, and Local OCR.
 public struct DemoGameBuilder: Sendable {
-    public static let currentDemoVersion = 3
+    public static let currentDemoVersion = 4
     public static let versionMarkerFile = ".haku_demo_version"
 
     public init() {}
@@ -45,31 +45,116 @@ public struct DemoGameBuilder: Sendable {
 
         let systemJSON = """
         {
-          "gameTitle": "星屑の冒険者 (Playfolio Demo)"
+          "gameTitle": "星屑の冒険者 (Playfolio Demo)",
+          "switches": ["", "Intro Done", "Village Gate Open", "Boss Defeated", "Secret Room"],
+          "variables": ["", "Story Progress", "Reputation", "Arena Score", "Cleared Floors"]
         }
         """
         try systemJSON.write(to: dataURL.appendingPathComponent("System.json"), atomically: true, encoding: .utf8)
 
         // Minimal marker file so EngineFingerprinter classifies as RPG Maker MV
         let rpgCoreJS = """
-        // Playfolio MV Demo Core Stub
+        // Playfolio MV Demo Core Stub (v4 database-aware)
+        window.$dataSystem = {
+            gameTitle: "星屑の冒険者 (Playfolio Demo)",
+            switches: ["", "Intro Done", "Village Gate Open", "Boss Defeated", "Secret Room"],
+            variables: ["", "Story Progress", "Reputation", "Arena Score", "Cleared Floors"]
+        };
+        window.$dataItems = [
+            null,
+            { id: 1, name: "Potion", _kind: "item" },
+            { id: 2, name: "Ether", _kind: "item" },
+            { id: 3, name: "Elixir", _kind: "item" }
+        ];
+        window.$dataWeapons = [
+            null,
+            { id: 1, name: "Bronze Blade", _kind: "weapon" },
+            { id: 2, name: "Starlight Saber", _kind: "weapon" }
+        ];
+        window.$dataArmors = [
+            null,
+            { id: 1, name: "Leather Shield", _kind: "armor" },
+            { id: 2, name: "Astral Cloak", _kind: "armor" }
+        ];
+        window.$dataMapInfos = [
+            null,
+            { id: 1, name: "Test Village" },
+            { id: 2, name: "Starlight Plains" },
+            { id: 3, name: "Ancient Ruins" }
+        ];
+        window.$gameMap = {
+            _mapId: 1,
+            mapId: function() { return this._mapId; },
+            requestRefresh: function() {}
+        };
+        window.$gameSystem = {
+            _saveEnabled: true,
+            isSaveEnabled: function() { return this._saveEnabled; }
+        };
         window.$gameParty = {
             _gold: 500,
+            _bag: { "item:1": 2 },
             _actors: [{
-                name: "Hero",
+                _actorId: 1,
+                _name: "Hero",
+                name: function() { return this._name; },
+                actorId: function() { return this._actorId; },
+                _level: 1,
+                get level() { return this._level; },
                 _hp: 45,
-                mhp: 100,
+                _mhp: 100,
                 _mp: 12,
-                mmp: 50,
+                _mmp: 50,
+                _atk: 18,
+                _def: 12,
+                _mat: 10,
+                _mdf: 10,
+                _agi: 14,
+                _luk: 9,
+                _exp: 0,
                 get hp() { return this._hp; },
+                get mhp() { return this._mhp; },
                 get mp() { return this._mp; },
-                recoverAll: function() { this._hp = this.mhp; this._mp = this.mmp; }
+                get mmp() { return this._mmp; },
+                get atk() { return this._atk; },
+                get def() { return this._def; },
+                get mat() { return this._mat; },
+                get mdf() { return this._mdf; },
+                get agi() { return this._agi; },
+                get luk() { return this._luk; },
+                currentExp: function() { return this._exp; },
+                changeLevel: function(lvl) { this._level = Math.max(1, Math.min(99, lvl)); },
+                addParam: function(pid, delta) {
+                    const keys = ["_mhp", "_mmp", "_atk", "_def", "_mat", "_mdf", "_agi", "_luk"];
+                    if (keys[pid]) this[keys[pid]] = Math.max(1, this[keys[pid]] + delta);
+                },
+                recoverAll: function() { this._hp = this._mhp; this._mp = this._mmp; }
             }],
             gold: function() { return this._gold; },
             gainGold: function(n) { this._gold = Math.max(0, this._gold + n); },
-            members: function() { return this._actors; }
+            members: function() { return this._actors; },
+            _itemKey: function(item) { return (item && item._kind ? item._kind : "item") + ":" + (item && item.id ? item.id : 0); },
+            numItems: function(item) { return this._bag[this._itemKey(item)] || 0; },
+            gainItem: function(item, amount) {
+                if (!item) return;
+                const k = this._itemKey(item);
+                this._bag[k] = Math.max(0, (this._bag[k] || 0) + amount);
+            }
         };
-        window.$gamePlayer = { _through: false };
+        window.$gamePlayer = {
+            _through: false,
+            _x: 5,
+            _y: 4,
+            get x() { return this._x; },
+            get y() { return this._y; },
+            reserveTransfer: function(mapId, x, y) {
+                window.$gameMap._mapId = mapId;
+                this._x = x;
+                this._y = y;
+            },
+            isDebugThrough: function() { return this._through; },
+            encounterProgressValue: function() { return 1; }
+        };
         window.$gameVariables = {
             _data: { 1: 1, 2: 100 },
             value: function(id) { return this._data[id] || 0; },

@@ -181,7 +181,7 @@ public final class AppUpdateManager {
 
     public nonisolated static func bundleVersion() -> String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.9.5"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.9.8"
     }
 
     public nonisolated static func bundleRepositorySlug() -> String {

@@ -101,6 +101,7 @@ flowchart LR
 - **Wave-1 & Wave-2 无损汉化**：支持 RPG Maker MV/MZ、XP/VX/Ace（纯 Swift 无损 Ruby Marshal 4.8）、2000/2003（EasyRPG `.po`）、KiriKiri（`.ks` 与未加密 `patch.xp3`）、Ren'Py、TyranoScript、ONScripter 与 HTML5/JSON；加密/编译型引擎诚实指引 `⇧⌘T` 实时翻译。
 - **3 步 AI 排障助手**：按游戏严格去重、带时间戳运行日志（10 条 / 14 天 / 5 MB 自动清理）、8 个现象标签 + 自由描述置顶入 Prompt、`playfolio-fix.json` 白名单拦截与一键 `撤回` Toast。
 - **全引擎多开隔离**：`mkxp-z` APFS CoW 独立代理、`NW.js` 独立 `--user-data-dir`、`Micro-Wine` `game-<UUID>` 容器防污染锁与增量注册表同步。
+- **RPG Maker 三层融合修改器**：原生调试开关（全 5 后端 `F9` / `test` / `debugMode` / `--test-play` / `TestPlay`）、数据库感知 MV/MZ 5 标签实时修改器、`mkxp-z` 隔离 `F8` 游戏内菜单、MV/MZ/RGSS 离线存档编辑器（写前强制自动备份与校验）及第三方 `.js`/`.rb` 脚本安全挂载。
 - **单窗等比增强与遥测**：零副窗录屏，提供 **`原画` / `自动增强` / `像素画`** 与 DXMT MetalFX 交换链互斥；独立音量/静音、变速与实时 FPS/RAM/CPU/GPU 菜单栏钉选。
 
 ---
@@ -121,5 +122,5 @@ cd Playfolio
 ./scripts/build-app.sh --lite-intel
 
 # 3. 打包公开 ad-hoc 发布包（DMG / ZIP / SHA256SUMS.txt）
-./scripts/package-release.sh --version 0.9.7
+./scripts/package-release.sh --version 0.9.8
 ```

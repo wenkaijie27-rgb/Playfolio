@@ -242,6 +242,9 @@ struct GameInspectorSheet: View {
                 }
 
                 engineSpecificOverridesSection
+                if model.draft.engine.isRPGMaker {
+                    rpgMakerTrainerSection
+                }
                 customEnvironmentSection
                 resolvedLaunchPreviewSection
 
@@ -497,6 +500,7 @@ struct GameInspectorSheet: View {
 
                 Button(t("重置为继承全局", "Reset Overrides")) {
                     model.draft.engineOverrides = nil
+                    model.draft.trainerConfig = nil
                     model.draft.customArguments = []
                     model.draft.customEnvironment = nil
                     model.draft.enhancementModeOverride = nil
@@ -1218,6 +1222,169 @@ struct GameInspectorSheet: View {
 
         case .microWine:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var rpgMakerTrainerSection: some View {
+        let cfg = model.draft.trainerConfig ?? RPGMakerTrainerConfig()
+        let backend = model.draft.preferredBackend
+        let supportsScriptMount = (backend == .wkWebView || backend == .mkxpZ)
+        let scriptExt = (backend == .mkxpZ) ? "rb" : "js"
+
+        Section(t("RPG Maker 调试与修改器 (三层方案)", "RPG Maker Debug & Trainer")) {
+            HStack {
+                Toggle(
+                    t("启用原生调试模式 (F9 / Ctrl 穿墙)", "Enable Native Debug Mode (F9 / Ctrl No-Clip)"),
+                    isOn: Binding(
+                        get: { model.draft.trainerConfig?.enableNativeDebugMode ?? false },
+                        set: { newValue in
+                            var next = model.draft.trainerConfig ?? RPGMakerTrainerConfig()
+                            next.enableNativeDebugMode = newValue
+                            model.draft.trainerConfig = next.isEmpty ? nil : next
+                        }
+                    )
+                )
+                .toggleStyle(.switch)
+                InfoHintButton(
+                    message: t(
+                        "按运行后端自动传入官方调试标志：WKWebView (?test)、NW.js (test)、mkxp-z (debugMode)、EasyRPG (--test-play)、Micro-Wine (test / debug / TestPlay)。",
+                        "Passes the engine's native debug flag on launch: WKWebView (?test), NW.js (test), mkxp-z (debugMode), EasyRPG (--test-play), Micro-Wine (test / debug / TestPlay)."
+                    )
+                )
+            }
+
+            if backend == .mkxpZ {
+                HStack {
+                    Toggle(
+                        t("启用内置 F8 游戏内修改器", "Enable Built-in F8 Cheat Menu"),
+                        isOn: Binding(
+                            get: { model.draft.trainerConfig?.enableMkxpCheatMenu ?? false },
+                            set: { newValue in
+                                var next = model.draft.trainerConfig ?? RPGMakerTrainerConfig()
+                                next.enableMkxpCheatMenu = newValue
+                                model.draft.trainerConfig = next.isEmpty ? nil : next
+                            }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    InfoHintButton(
+                        message: t(
+                            "类似 JoiPlay 的 F8 菜单：在 Playfolio 独立配置目录生成 playfolio_cheat.rb 并通过 mkxp.json 的 preloadScript 注入，绝不修改原始游戏目录。进入地图后按 F8 呼出。",
+                            "JoiPlay-style F8 overlay injected via isolated mkxp.json preloadScript (zero writes to game folder). Press F8 in-game to toggle."
+                        )
+                    )
+                }
+            }
+
+            HStack {
+                Button {
+                    let target = model.draft
+                    dismiss()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        appState.openSaveEditor(for: target)
+                    }
+                } label: {
+                    Label(t("打开离线存档编辑器...", "Open Offline Save Editor..."), systemImage: "doc.text.magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+                Text(t("支持 MV / MZ / RGSS（含 Micro-Wine）", "MV / MZ / RGSS (incl. Micro-Wine)"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            if supportsScriptMount {
+                Divider().opacity(0.35)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(t("第三方修改器脚本 (.\(scriptExt))", "3rd-Party Trainer Scripts (.\(scriptExt))"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        InfoHintButton(
+                            message: t(
+                                "导入副本存放在 Playfolio 的独立配置目录 (Configs/<游戏>/trainer_scripts/)，绝不改动原游戏目录或源文件。",
+                                "Copied into Playfolio's isolated Configs/<game>/trainer_scripts/ folder; never mutates your original game folder."
+                            )
+                        )
+                        Spacer()
+                        Button {
+                            pickTrainerScript(expectedExtension: scriptExt)
+                        } label: {
+                            Label(t("挂载脚本...", "Mount .\(scriptExt)..."), systemImage: "plus.circle")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+
+                    if cfg.mountedScriptPaths.isEmpty {
+                        Text(t("未挂载任何第三方脚本。", "No 3rd-party trainer scripts mounted."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(cfg.mountedScriptPaths, id: \.self) { (path: String) in
+                            let exists = FileManager.default.fileExists(atPath: path)
+                            HStack(spacing: 6) {
+                                Image(systemName: exists ? "doc.plaintext" : "exclamationmark.triangle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(exists ? Color.secondary : Color.orange)
+                                Text(URL(fileURLWithPath: path).lastPathComponent)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                if !exists {
+                                    Text(t("文件缺失", "Missing"))
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                                Button {
+                                    RPGMakerTrainerScriptStore.removeManagedScriptIfOwned(
+                                        path: path,
+                                        for: model.draft.id,
+                                        saveManager: appState.saveManager
+                                    )
+                                    var next = model.draft.trainerConfig ?? RPGMakerTrainerConfig()
+                                    next.mountedScriptPaths.removeAll { $0 == path }
+                                    model.draft.trainerConfig = next.isEmpty ? nil : next
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(t("移除脚本", "Unmount script"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pickTrainerScript(expectedExtension: String) {
+        let panel = NSOpenPanel()
+        panel.title = t("挂载第三方修改器脚本 (.\(expectedExtension))", "Mount 3rd-Party Trainer Script (.\(expectedExtension))")
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        FilePanelPresenter.presentOpen(panel) { response, urls in
+            guard response == .OK, let url = urls.first else { return }
+            do {
+                let imported = try RPGMakerTrainerScriptStore.importScript(
+                    from: url,
+                    for: model.draft.id,
+                    expectedExtension: expectedExtension,
+                    saveManager: appState.saveManager
+                )
+                var next = model.draft.trainerConfig ?? RPGMakerTrainerConfig()
+                if !next.mountedScriptPaths.contains(imported.path) {
+                    next.mountedScriptPaths.append(imported.path)
+                }
+                model.draft.trainerConfig = next
+            } catch {
+                appState.bannerError = error.localizedDescription
+            }
         }
     }
 

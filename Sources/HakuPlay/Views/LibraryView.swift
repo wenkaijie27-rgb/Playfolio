@@ -419,6 +419,11 @@ private struct GameCardView: View {
             Button(appState.t("游戏配置...", "Game Settings...")) {
                 appState.inspectingGame = game
             }
+            if game.engine.isRPGMaker {
+                Button(appState.t("离线存档编辑器...", "Offline Save Editor...")) {
+                    appState.openSaveEditor(for: game)
+                }
+            }
             Button(appState.t("在 Finder 显示游戏目录", "Reveal Game Folder in Finder")) {
                 NSWorkspace.shared.activateFileViewerSelecting([game.rootURL])
             }

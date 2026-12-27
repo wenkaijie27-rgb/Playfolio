@@ -196,6 +196,7 @@ public final class AppState {
     public var searchText: String = ""
     public var selectedGameID: UUID?
     public var inspectingGame: GameEntry?
+    public var saveEditorTargetGame: GameEntry?
     public var viewingSessionLogs: RunningSession?
     public var activeDiagnostic: LaunchDiagnosticReport?
     public var sessionDiagnostics: [UUID: LaunchDiagnosticReport] = [:]
@@ -496,6 +497,15 @@ public final class AppState {
     public func notifyPopoverLayoutChanged() {
         onPopoverLayoutChanged?()
         onMenuBarPinsChanged?()
+    }
+
+    public func openSaveEditor(for game: GameEntry? = nil) {
+        if let game {
+            saveEditorTargetGame = game
+        } else if let first = games.first(where: { $0.engine.isRPGMaker }) {
+            saveEditorTargetGame = first
+        }
+        showMainWindow()
     }
 
     public func openSettings(_ tab: SettingsTab? = nil, scrollTo anchor: String? = nil, focusSearch: Bool = false) {
@@ -1186,6 +1196,8 @@ public final class AppState {
                     enableMissingImageGuard: resolvedConfig.webEnableMissingImageGuard,
                     enableAudioSiblingFallback: resolvedConfig.webEnableAudioSiblingFallback,
                     customUserScript: resolvedConfig.webCustomUserScript,
+                    enableDebugTestMode: resolvedConfig.enableNativeDebugMode,
+                    mountedScriptPaths: resolvedConfig.mountedTrainerScripts,
                     onOpenOCROverlay: { [weak self] anchorWindow in
                         self?.toggleOCROverlay(anchorWindow: anchorWindow)
                     },

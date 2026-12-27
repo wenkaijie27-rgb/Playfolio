@@ -13,7 +13,8 @@ public enum NodeShimScript {
         manifestJSON: String = "{}",
         entryFilename: String = "./index.html",
         gameRootPath: String = ".",
-        customUserScript: String? = nil
+        customUserScript: String? = nil,
+        mountedScriptContents: [(name: String, source: String)] = []
     ) -> String {
         let escapedInit = initialTranslationEnabled ? "true" : "false"
         let clampedSpeed = min(5.0, max(0.5, initialSpeed))
@@ -43,6 +44,27 @@ public enum NodeShimScript {
             return """
             safeShimCall("customUserScript", undefined, () => {
             \(customUserScript)
+            });
+            """
+        }()
+        let mountedScriptsBlock: String = {
+            let valid = mountedScriptContents.filter { !$0.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard !valid.isEmpty else { return "" }
+            let entries = valid.map { pair -> String in
+                let safeName = pair.name
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                return """
+                safeShimCall("mountedScript:\(safeName)", undefined, () => {
+                \(pair.source)
+                });
+                """
+            }.joined(separator: "\n")
+            return """
+            window.addEventListener("load", () => {
+              setTimeout(() => {
+            \(entries)
+              }, 0);
             });
             """
         }()
@@ -1443,7 +1465,13 @@ public enum NodeShimScript {
             }),
             setGold: (amount) => safeShimCall("setGold", false, () => {
               if (typeof $gameParty !== "undefined" && $gameParty !== null && typeof $gameParty === "object") {
-                $gameParty._gold = Math.max(0, Number(amount) || 0);
+                trainerFlags.inTrainerGoldWrite = true;
+                try {
+                  $gameParty._gold = Math.max(0, Math.floor(Number(amount) || 0));
+                } finally {
+                  trainerFlags.inTrainerGoldWrite = false;
+                }
+                refreshActiveSceneWindows();
                 window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
                 return true;
               }
@@ -1452,6 +1480,8 @@ public enum NodeShimScript {
             setVariable: (id, value) => safeShimCall("setVariable", false, () => {
               if (typeof $gameVariables !== "undefined" && $gameVariables !== null && typeof $gameVariables === "object" && typeof $gameVariables.setValue === "function") {
                 $gameVariables.setValue(Number(id), Number(value));
+                if (typeof $gameMap !== "undefined" && $gameMap && typeof $gameMap.requestRefresh === "function") $gameMap.requestRefresh();
+                refreshActiveSceneWindows();
                 window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
                 return true;
               }
@@ -1460,6 +1490,8 @@ public enum NodeShimScript {
             setSwitch: (id, value) => safeShimCall("setSwitch", false, () => {
               if (typeof $gameSwitches !== "undefined" && $gameSwitches !== null && typeof $gameSwitches === "object" && typeof $gameSwitches.setValue === "function") {
                 $gameSwitches.setValue(Number(id), !!value);
+                if (typeof $gameMap !== "undefined" && $gameMap && typeof $gameMap.requestRefresh === "function") $gameMap.requestRefresh();
+                refreshActiveSceneWindows();
                 window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
                 return true;
               }
@@ -1476,20 +1508,396 @@ public enum NodeShimScript {
                     if (actor.mmp !== undefined) actor._mp = actor.mmp;
                   }
                 });
+                refreshActiveSceneWindows();
                 window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
                 return true;
               }
               return false;
             }),
             setNoClip: (enabled) => safeShimCall("setNoClip", false, () => {
+              trainerFlags.noClip = !!enabled;
+              ensureTrainerHooks();
               if (typeof $gamePlayer !== "undefined" && $gamePlayer !== null && typeof $gamePlayer === "object") {
                 $gamePlayer._through = !!enabled;
                 window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
                 return true;
               }
               return false;
+            }),
+            getTrainerSnapshot: () => safeShimCall("getTrainerSnapshot", {
+              supported: false,
+              inTitleOrLoading: true,
+              gold: 0,
+              flags: {
+                godMode: !!trainerFlags.godMode,
+                oneHitKill: !!trainerFlags.oneHitKill,
+                noClip: !!trainerFlags.noClip,
+                noEncounter: !!trainerFlags.noEncounter,
+                forceSave: !!trainerFlags.forceSave,
+                goldMult: trainerFlags.goldMult,
+                expMult: trainerFlags.expMult
+              },
+              canOpenDebug: false,
+              currentMapId: 0,
+              playerX: 0,
+              playerY: 0,
+              actors: [],
+              switches: [],
+              variables: [],
+              totalSwitches: 0,
+              totalVariables: 0,
+              items: [],
+              maps: []
+            }, () => {
+              const hasParty = typeof $gameParty !== "undefined" && $gameParty !== null && typeof $gameParty === "object";
+              const hasVars = typeof $gameVariables !== "undefined" && $gameVariables !== null && typeof $gameVariables === "object";
+              const hasSwitches = typeof $gameSwitches !== "undefined" && $gameSwitches !== null && typeof $gameSwitches === "object";
+              const hasPlayer = typeof $gamePlayer !== "undefined" && $gamePlayer !== null && typeof $gamePlayer === "object";
+              const hasMap = typeof $gameMap !== "undefined" && $gameMap !== null && typeof $gameMap === "object";
+              const hasSceneMgr = typeof SceneManager !== "undefined" && SceneManager !== null;
+              const isTitleScene = hasSceneMgr && typeof Scene_Title !== "undefined" && (SceneManager._scene instanceof Scene_Title);
+              const members = hasParty && typeof $gameParty.members === "function" ? ($gameParty.members() || []) : [];
+              const supported = (hasParty && members.length > 0) || hasVars || hasSwitches || hasPlayer;
+              const inTitleOrLoading = isTitleScene || !supported;
+
+              const sysSwitches = (typeof $dataSystem !== "undefined" && $dataSystem && Array.isArray($dataSystem.switches)) ? $dataSystem.switches : [];
+              const sysVars = (typeof $dataSystem !== "undefined" && $dataSystem && Array.isArray($dataSystem.variables)) ? $dataSystem.variables : [];
+
+              const switches = [];
+              const switchLimit = Math.min(2000, Math.max(sysSwitches.length - 1, 50));
+              for (let i = 1; i <= switchLimit; i++) {
+                const nm = sysSwitches[i] ? String(sysSwitches[i]) : "";
+                const val = hasSwitches && typeof $gameSwitches.value === "function" ? !!$gameSwitches.value(i) : false;
+                if (nm.length > 0 || val || i <= 50) {
+                  switches.push({ id: i, name: nm, value: val });
+                }
+              }
+
+              const variables = [];
+              const varLimit = Math.min(2000, Math.max(sysVars.length - 1, 50));
+              for (let i = 1; i <= varLimit; i++) {
+                const nm = sysVars[i] ? String(sysVars[i]) : "";
+                const val = hasVars && typeof $gameVariables.value === "function" ? Number($gameVariables.value(i) || 0) : 0;
+                if (nm.length > 0 || val !== 0 || i <= 50) {
+                  variables.push({ id: i, name: nm, value: val });
+                }
+              }
+
+              const actors = members.filter((a) => a && typeof a === "object").map((a, idx) => {
+                const actorId = (typeof a.actorId === "function" ? a.actorId() : (a._actorId ?? (idx + 1)));
+                const name = typeof a.name === "function" ? String(a.name()) : String(a.name || a._name || `Actor ${actorId}`);
+                return {
+                  id: Number(actorId) || (idx + 1),
+                  name,
+                  level: Number(a.level !== undefined ? a.level : (a._level ?? 1)),
+                  hp: Number(a.hp !== undefined ? a.hp : (a._hp ?? 0)),
+                  mhp: Number(a.mhp !== undefined ? a.mhp : (a._mhp ?? 100)),
+                  mp: Number(a.mp !== undefined ? a.mp : (a._mp ?? 0)),
+                  mmp: Number(a.mmp !== undefined ? a.mmp : (a._mmp ?? 0)),
+                  atk: Number(a.atk !== undefined ? a.atk : (a._atk ?? 10)),
+                  def: Number(a.def !== undefined ? a.def : (a._def ?? 10)),
+                  mat: Number(a.mat !== undefined ? a.mat : (a._mat ?? 10)),
+                  mdf: Number(a.mdf !== undefined ? a.mdf : (a._mdf ?? 10)),
+                  agi: Number(a.agi !== undefined ? a.agi : (a._agi ?? 10)),
+                  luk: Number(a.luk !== undefined ? a.luk : (a._luk ?? 10)),
+                  exp: Number(typeof a.currentExp === "function" ? a.currentExp() : (a._exp ?? 0))
+                };
+              });
+
+              const items = [];
+              const collectItems = (arr, kind) => {
+                if (!Array.isArray(arr)) return;
+                for (let i = 1; i < arr.length && items.length < 2500; i++) {
+                  const obj = arr[i];
+                  if (!obj || !obj.name) continue;
+                  const count = hasParty && typeof $gameParty.numItems === "function" ? Number($gameParty.numItems(obj) || 0) : 0;
+                  items.push({ id: i, name: String(obj.name), count, kind });
+                }
+              };
+              if (typeof $dataItems !== "undefined") collectItems($dataItems, "item");
+              if (typeof $dataWeapons !== "undefined") collectItems($dataWeapons, "weapon");
+              if (typeof $dataArmors !== "undefined") collectItems($dataArmors, "armor");
+
+              const maps = [];
+              if (typeof $dataMapInfos !== "undefined" && Array.isArray($dataMapInfos)) {
+                for (let i = 1; i < $dataMapInfos.length; i++) {
+                  const info = $dataMapInfos[i];
+                  if (info && info.name) {
+                    maps.push({ id: i, name: String(info.name) });
+                  }
+                }
+              }
+
+              return {
+                supported,
+                inTitleOrLoading,
+                gold: hasParty ? (typeof $gameParty.gold === "function" ? Number($gameParty.gold() || 0) : Number($gameParty._gold || 0)) : 0,
+                flags: {
+                  godMode: !!trainerFlags.godMode,
+                  oneHitKill: !!trainerFlags.oneHitKill,
+                  noClip: hasPlayer ? !!(trainerFlags.noClip || $gamePlayer._through) : !!trainerFlags.noClip,
+                  noEncounter: !!trainerFlags.noEncounter,
+                  forceSave: !!trainerFlags.forceSave,
+                  goldMult: trainerFlags.goldMult,
+                  expMult: trainerFlags.expMult
+                },
+                canOpenDebug: typeof Scene_Debug !== "undefined" && hasSceneMgr && typeof SceneManager.push === "function",
+                currentMapId: hasMap && typeof $gameMap.mapId === "function" ? Number($gameMap.mapId() || 0) : Number((hasMap && $gameMap._mapId) || 0),
+                playerX: hasPlayer ? Number($gamePlayer.x !== undefined ? $gamePlayer.x : ($gamePlayer._x || 0)) : 0,
+                playerY: hasPlayer ? Number($gamePlayer.y !== undefined ? $gamePlayer.y : ($gamePlayer._y || 0)) : 0,
+                actors,
+                switches,
+                variables,
+                totalSwitches: Math.max(0, sysSwitches.length - 1),
+                totalVariables: Math.max(0, sysVars.length - 1),
+                items,
+                maps
+              };
+            }),
+            setTrainerFlag: (name, value) => safeShimCall("setTrainerFlag", { ok: false, message: "Internal error" }, () => {
+              ensureTrainerHooks();
+              switch (String(name)) {
+                case "godMode":
+                  trainerFlags.godMode = !!value;
+                  if (trainerFlags.godMode && typeof $gameParty !== "undefined" && $gameParty && typeof $gameParty.members === "function") {
+                    ($gameParty.members() || []).forEach((a) => {
+                      if (a && typeof a.recoverAll === "function") a.recoverAll();
+                    });
+                  }
+                  break;
+                case "oneHitKill":
+                  trainerFlags.oneHitKill = !!value;
+                  break;
+                case "noClip":
+                  trainerFlags.noClip = !!value;
+                  if (typeof $gamePlayer !== "undefined" && $gamePlayer) {
+                    $gamePlayer._through = !!value;
+                  }
+                  break;
+                case "noEncounter":
+                  trainerFlags.noEncounter = !!value;
+                  break;
+                case "forceSave":
+                  trainerFlags.forceSave = !!value;
+                  if (trainerFlags.forceSave && typeof $gameSystem !== "undefined" && $gameSystem) {
+                    $gameSystem._saveEnabled = true;
+                  }
+                  break;
+                case "goldMult":
+                  trainerFlags.goldMult = Math.max(1, Math.min(10, Math.floor(Number(value) || 1)));
+                  break;
+                case "expMult":
+                  trainerFlags.expMult = Math.max(1, Math.min(10, Math.floor(Number(value) || 1)));
+                  break;
+                default:
+                  return { ok: false, message: "Unknown flag: " + String(name) };
+              }
+              refreshActiveSceneWindows();
+              window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
+              return { ok: true, message: "Updated " + String(name) };
+            }),
+            openNativeDebug: () => safeShimCall("openNativeDebug", { ok: false, message: "Debug scene unavailable" }, () => {
+              if (typeof Scene_Debug === "undefined" || typeof SceneManager === "undefined" || typeof SceneManager.push !== "function") {
+                return { ok: false, message: "Scene_Debug is not available in this game." };
+              }
+              SceneManager.push(Scene_Debug);
+              return { ok: true, message: "Opened native Scene_Debug (F9)." };
+            }),
+            editActor: (actorId, op, payload) => safeShimCall("editActor", { ok: false, message: "Actor edit failed" }, () => {
+              if (typeof $gameParty === "undefined" || !$gameParty || typeof $gameParty.members !== "function") {
+                return { ok: false, message: "Party is not active yet." };
+              }
+              const targetId = Number(actorId);
+              const members = $gameParty.members() || [];
+              const actor = members.find((a, idx) => a && ((typeof a.actorId === "function" ? a.actorId() : (a._actorId ?? (idx + 1))) === targetId));
+              if (!actor) {
+                return { ok: false, message: "Actor #" + targetId + " not found in party." };
+              }
+              if (op === "heal") {
+                if (typeof actor.recoverAll === "function") actor.recoverAll();
+                else {
+                  if (actor.mhp !== undefined) actor._hp = actor.mhp;
+                  if (actor.mmp !== undefined) actor._mp = actor.mmp;
+                }
+              } else if (op === "setLevel") {
+                const lvl = Math.max(1, Math.min(999, Math.floor(Number(payload && payload.level) || 1)));
+                if (typeof actor.changeLevel === "function") {
+                  actor.changeLevel(lvl, false);
+                } else {
+                  actor._level = lvl;
+                }
+              } else if (op === "addParam") {
+                const paramId = Math.max(0, Math.min(7, Math.floor(Number(payload && payload.paramId) || 0)));
+                const delta = Math.floor(Number(payload && payload.delta) || 0);
+                if (typeof actor.addParam === "function") {
+                  actor.addParam(paramId, delta);
+                } else {
+                  const keys = ["_mhp", "_mmp", "_atk", "_def", "_mat", "_mdf", "_agi", "_luk"];
+                  const k = keys[paramId];
+                  if (k && typeof actor[k] === "number") actor[k] = Math.max(1, actor[k] + delta);
+                }
+              } else if (op === "setParam") {
+                const paramId = Math.max(0, Math.min(7, Math.floor(Number(payload && payload.paramId) || 0)));
+                const targetVal = Math.max(1, Math.floor(Number(payload && payload.value) || 1));
+                const props = ["mhp", "mmp", "atk", "def", "mat", "mdf", "agi", "luk"];
+                const cur = Number(actor[props[paramId]] ?? 0);
+                if (typeof actor.addParam === "function") {
+                  actor.addParam(paramId, targetVal - cur);
+                } else {
+                  actor["_" + props[paramId]] = targetVal;
+                }
+              } else {
+                return { ok: false, message: "Unknown actor op: " + String(op) };
+              }
+              refreshActiveSceneWindows();
+              window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
+              return { ok: true, message: "Updated actor #" + targetId };
+            }),
+            giveItem: (kind, itemId, delta) => safeShimCall("giveItem", { ok: false, message: "Item edit failed" }, () => {
+              if (typeof $gameParty === "undefined" || !$gameParty || typeof $gameParty.gainItem !== "function") {
+                return { ok: false, message: "Party inventory API unavailable." };
+              }
+              const db = kind === "weapon" ? (typeof $dataWeapons !== "undefined" ? $dataWeapons : null)
+                : (kind === "armor" ? (typeof $dataArmors !== "undefined" ? $dataArmors : null)
+                : (typeof $dataItems !== "undefined" ? $dataItems : null));
+              if (!Array.isArray(db)) return { ok: false, message: "Database not loaded yet." };
+              const obj = db[Number(itemId)];
+              if (!obj) return { ok: false, message: "Item #" + itemId + " not found." };
+              const amount = Math.floor(Number(delta) || 0);
+              $gameParty.gainItem(obj, amount);
+              refreshActiveSceneWindows();
+              window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
+              return { ok: true, message: (amount >= 0 ? "+" : "") + amount + " " + String(obj.name || ("#" + itemId)) };
+            }),
+            teleportToMap: (mapId, x, y) => safeShimCall("teleportToMap", { ok: false, message: "Teleport failed" }, () => {
+              if (typeof $gamePlayer === "undefined" || !$gamePlayer || typeof $gamePlayer.reserveTransfer !== "function") {
+                return { ok: false, message: "Player transfer API unavailable." };
+              }
+              const mid = Math.max(1, Math.floor(Number(mapId) || 1));
+              const tx = Math.max(0, Math.floor(Number(x) || 0));
+              const ty = Math.max(0, Math.floor(Number(y) || 0));
+              $gamePlayer.reserveTransfer(mid, tx, ty, 2, 0);
+              if (typeof SceneManager !== "undefined" && SceneManager && typeof Scene_Map !== "undefined" && typeof SceneManager.goto === "function") {
+                if (!(SceneManager._scene instanceof Scene_Map)) {
+                  SceneManager.goto(Scene_Map);
+                }
+              }
+              window.dispatchEvent(new CustomEvent("haku-trainer-updated"));
+              return { ok: true, message: `Teleported to Map ${mid} (${tx}, ${ty})` };
             })
           };
+          const trainerFlags = {
+            godMode: false,
+            oneHitKill: false,
+            noClip: false,
+            noEncounter: false,
+            forceSave: false,
+            goldMult: 1,
+            expMult: 1,
+            hooksInstalled: false,
+            inTrainerGoldWrite: false
+          };
+          const ensureTrainerHooks = () => safeShimCall("ensureTrainerHooks", undefined, () => {
+            if (trainerFlags.hooksInstalled) return;
+            if (typeof Game_BattlerBase !== "undefined" && Game_BattlerBase.prototype && typeof Game_BattlerBase.prototype.setHp === "function" && !Game_BattlerBase.prototype.__hakuSetHpHooked) {
+              Game_BattlerBase.prototype.__hakuSetHpHooked = true;
+              const origSetHp = Game_BattlerBase.prototype.setHp;
+              Game_BattlerBase.prototype.setHp = function(hp) {
+                if (trainerFlags.godMode && typeof this.isActor === "function" && this.isActor()) {
+                  const floor = Math.max(1, this.mhp || 1);
+                  if (hp < floor) hp = floor;
+                }
+                return origSetHp.call(this, hp);
+              };
+            }
+            if (typeof Game_Battler !== "undefined" && Game_Battler.prototype && typeof Game_Battler.prototype.gainHp === "function" && !Game_Battler.prototype.__hakuGainHpHooked) {
+              Game_Battler.prototype.__hakuGainHpHooked = true;
+              const origGainHp = Game_Battler.prototype.gainHp;
+              Game_Battler.prototype.gainHp = function(value) {
+                if (trainerFlags.godMode && value < 0 && typeof this.isActor === "function" && this.isActor()) {
+                  value = 0;
+                }
+                return origGainHp.call(this, value);
+              };
+            }
+            if (typeof Game_Action !== "undefined" && Game_Action.prototype && typeof Game_Action.prototype.executeDamage === "function" && !Game_Action.prototype.__hakuExecDmgHooked) {
+              Game_Action.prototype.__hakuExecDmgHooked = true;
+              const origExecDmg = Game_Action.prototype.executeDamage;
+              Game_Action.prototype.executeDamage = function(target, value) {
+                if (trainerFlags.oneHitKill && value > 0 && this.subject && typeof this.subject === "function") {
+                  const subj = this.subject();
+                  if (subj && typeof subj.isActor === "function" && subj.isActor() && target && typeof target.isEnemy === "function" && target.isEnemy()) {
+                    value = Math.max(value, target.hp || 999999);
+                  }
+                }
+                return origExecDmg.call(this, target, value);
+              };
+            }
+            if (typeof Game_Player !== "undefined" && Game_Player.prototype) {
+              if (typeof Game_Player.prototype.isDebugThrough === "function" && !Game_Player.prototype.__hakuDbgThroughHooked) {
+                Game_Player.prototype.__hakuDbgThroughHooked = true;
+                const origDbgThrough = Game_Player.prototype.isDebugThrough;
+                Game_Player.prototype.isDebugThrough = function() {
+                  if (trainerFlags.noClip) return true;
+                  return origDbgThrough.call(this);
+                };
+              }
+              if (typeof Game_Player.prototype.encounterProgressValue === "function" && !Game_Player.prototype.__hakuEncHooked) {
+                Game_Player.prototype.__hakuEncHooked = true;
+                const origEnc = Game_Player.prototype.encounterProgressValue;
+                Game_Player.prototype.encounterProgressValue = function() {
+                  if (trainerFlags.noEncounter) return 0;
+                  return origEnc.call(this);
+                };
+              }
+            }
+            if (typeof Game_System !== "undefined" && Game_System.prototype && typeof Game_System.prototype.isSaveEnabled === "function" && !Game_System.prototype.__hakuSaveHooked) {
+              Game_System.prototype.__hakuSaveHooked = true;
+              const origSaveEnabled = Game_System.prototype.isSaveEnabled;
+              Game_System.prototype.isSaveEnabled = function() {
+                if (trainerFlags.forceSave) return true;
+                return origSaveEnabled.call(this);
+              };
+            }
+            if (typeof Game_Party !== "undefined" && Game_Party.prototype && typeof Game_Party.prototype.gainGold === "function" && !Game_Party.prototype.__hakuGainGoldHooked) {
+              Game_Party.prototype.__hakuGainGoldHooked = true;
+              const origGainGold = Game_Party.prototype.gainGold;
+              Game_Party.prototype.gainGold = function(amount) {
+                if (trainerFlags.goldMult > 1 && amount > 0 && !trainerFlags.inTrainerGoldWrite) {
+                  amount = Math.floor(amount * trainerFlags.goldMult);
+                }
+                return origGainGold.call(this, amount);
+              };
+            }
+            if (typeof Game_Actor !== "undefined" && Game_Actor.prototype && typeof Game_Actor.prototype.gainExp === "function" && !Game_Actor.prototype.__hakuGainExpHooked) {
+              Game_Actor.prototype.__hakuGainExpHooked = true;
+              const origGainExp = Game_Actor.prototype.gainExp;
+              Game_Actor.prototype.gainExp = function(exp) {
+                if (trainerFlags.expMult > 1 && exp > 0) {
+                  exp = Math.floor(exp * trainerFlags.expMult);
+                }
+                return origGainExp.call(this, exp);
+              };
+            }
+            if (typeof Game_BattlerBase !== "undefined" || typeof Game_Player !== "undefined") {
+              trainerFlags.hooksInstalled = true;
+            }
+          });
+          const refreshActiveSceneWindows = () => safeShimCall("refreshActiveSceneWindows", undefined, () => {
+            if (typeof SceneManager === "undefined" || !SceneManager || !SceneManager._scene) return;
+            const s = SceneManager._scene;
+            ["_goldWindow", "_statusWindow", "_actorWindow", "_itemWindow", "_commandWindow"].forEach((k) => {
+              if (s[k] && typeof s[k].refresh === "function") s[k].refresh();
+            });
+          });
+          // Re-check lazy trainer hooks cleanly once document loads if user enabled flags early.
+          window.addEventListener("load", () => {
+            if (trainerFlags.godMode || trainerFlags.oneHitKill || trainerFlags.noClip || trainerFlags.noEncounter || trainerFlags.forceSave || trainerFlags.goldMult > 1 || trainerFlags.expMult > 1) {
+              trainerFlags.hooksInstalled = false;
+              ensureTrainerHooks();
+            }
+          });
+        \(mountedScriptsBlock)
         })();
         """
     }

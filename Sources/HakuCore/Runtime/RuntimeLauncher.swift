@@ -177,9 +177,12 @@ public struct RuntimeLauncher: Sendable {
         case .wkWebView:
             scope = .perGameProcess
             isolationNote = L10n.t("内置独立 WKWebView 实例与独立隔离存档目录。", "Isolated embedded WKWebView instance & save directory.", lang)
+            if resolved.enableNativeDebugMode { argSummary.append("?test") }
             argSummary.append("missingImageGuard=\(resolved.webEnableMissingImageGuard)")
             argSummary.append("audioSiblingFallback=\(resolved.webEnableAudioSiblingFallback)")
             if resolved.webCustomUserScript != nil { argSummary.append("customUserScript=on") }
+            let jsCount = resolved.mountedTrainerScripts.filter { $0.lowercased().hasSuffix(".js") }.count
+            if jsCount > 0 { argSummary.append("mountedJS=\(jsCount)") }
         case .microWine:
             scope = resolved.wineConfig.prefixMode == .isolated ? .perGameProcess : .containerPrefix
             isolationNote = resolved.wineConfig.prefixMode == .isolated
@@ -190,12 +193,19 @@ public struct RuntimeLauncher: Sendable {
             argSummary.append("esync=\(resolved.wineConfig.enableESync)")
             argSummary.append("retina=\(resolved.wineConfig.enableRetinaMode)")
             argSummary.append("warp=\(resolved.effectiveMouseWarp.rawValue)")
+            if resolved.enableNativeDebugMode && game.engine.isRPGMaker {
+                argSummary.append(MicroWineManager.rpgMakerWindowsDebugFlag(for: game))
+            }
             if !resolved.wineConfig.dllOverrides.isEmpty { envOverrides["WINEDLLOVERRIDES"] = resolved.wineConfig.dllOverrides }
             if !resolved.wineConfig.dxmtConfigOverride.isEmpty { envOverrides["DXMT_CONFIG"] = resolved.wineConfig.dxmtConfigOverride }
         case .mkxpZ:
             scope = .perGameProcess
             isolationNote = L10n.t("每款游戏使用独立 APFS CoW 启动器与专属 mkxp.json，双开零竞态。", "Per-game isolated APFS CoW launcher & mkxp.json; zero race when multi-launching.", lang)
             argSummary += ["smooth=\(resolved.mkxpZSmoothScaling)", "vsync=\(resolved.mkxpZVSync)", "aspect=\(resolved.mkxpZFixedAspectRatio)", "frameSkip=\(resolved.mkxpZFrameSkip)", "solidFonts=\(resolved.mkxpZSolidFonts)"]
+            if resolved.enableNativeDebugMode { argSummary.append("debugMode=true") }
+            if resolved.enableMkxpCheatMenu { argSummary.append("preload=playfolio_cheat.rb(F8)") }
+            let rbCount = resolved.mountedTrainerScripts.filter { $0.lowercased().hasSuffix(".rb") }.count
+            if rbCount > 0 { argSummary.append("mountedRB=\(rbCount)") }
         case .easyRPG:
             scope = .perGameProcess
             isolationNote = L10n.t("纯进程级 CLI 参数与独立存档目录，天然并发隔离。", "Process-level CLI arguments & isolated saves.", lang)
@@ -204,6 +214,7 @@ public struct RuntimeLauncher: Sendable {
             if let fps = resolved.easyRPGFPSLimit { argSummary += ["--fps-limit", "\(fps)"] }
             if resolved.easyRPGDisableAudio { argSummary.append("--no-audio") }
             if resolved.easyRPGDisableRTP { argSummary.append("--disable-rtp") }
+            if resolved.enableNativeDebugMode { argSummary.append("--test-play") }
         case .kirikiriSDL2:
             scope = .perGameProcess
             isolationNote = L10n.t("纯进程级环境变量隔离，天然支持并发多开。", "Process-level SDL environment isolation.", lang)
@@ -236,6 +247,9 @@ public struct RuntimeLauncher: Sendable {
             if resolved.nwjsDisableGPU { argSummary.append("--disable-gpu") }
             else if resolved.nwjsIgnoreGPUBlocklist { argSummary.append("--ignore-gpu-blocklist") }
             if resolved.nwjsIsolateUserDataDir { argSummary.append("--user-data-dir=<game_config>/nwjs_profile") }
+            if resolved.enableNativeDebugMode && (game.engine == .rpgMakerMV || game.engine == .rpgMakerMZ) {
+                argSummary.append("test")
+            }
         }
         argSummary.append(contentsOf: game.customArguments)
         if !resolved.customEnvironment.isEmpty {
@@ -351,6 +365,14 @@ public struct RuntimeLauncher: Sendable {
         let backend = game.preferredBackend
         switch backend {
         case .wkWebView:
+            var notes = ["Embedded WKWebView runtime with sync Node fs/path/nw shims."]
+            if resolvedConfig.enableNativeDebugMode {
+                notes.append("Native Debug Mode: ?test query enabled.")
+            }
+            let jsCount = resolvedConfig.mountedTrainerScripts.filter { $0.lowercased().hasSuffix(".js") }.count
+            if jsCount > 0 {
+                notes.append("Mounted trainer scripts: \(jsCount) .js file(s).")
+            }
             return LaunchPlan(
                 backend: .wkWebView,
                 executableURL: nil,
@@ -358,7 +380,7 @@ public struct RuntimeLauncher: Sendable {
                 workingDirectoryURL: rootURL,
                 environment: env,
                 usesEmbeddedWebRuntime: true,
-                notes: ["Embedded WKWebView runtime with sync Node fs/path/nw shims."]
+                notes: notes
             )
 
         case .microWine:
@@ -393,7 +415,8 @@ public struct RuntimeLauncher: Sendable {
                 targetExeURL: targetExeURL,
                 prefixURL: prefixURL,
                 saveDirectoryURL: saveDirectoryURL,
-                configOverride: resolvedConfig.wineConfig
+                configOverride: resolvedConfig.wineConfig,
+                enableDebugTestMode: resolvedConfig.enableNativeDebugMode
             )
             return LaunchPlan(
                 backend: .microWine,
@@ -427,6 +450,9 @@ public struct RuntimeLauncher: Sendable {
             }
             if resolvedConfig.easyRPGDisableRTP {
                 args.append("--disable-rtp")
+            }
+            if resolvedConfig.enableNativeDebugMode && !game.customArguments.contains("--test-play") {
+                args.append("--test-play")
             }
             args.append(contentsOf: game.customArguments)
             return LaunchPlan(
@@ -474,7 +500,7 @@ public struct RuntimeLauncher: Sendable {
                 return 0
             }()
 
-            let configObj: [String: Any] = [
+            var configObj: [String: Any] = [
                 "gameFolder": proxyDir.path,
                 "rgssVersion": rgssVersion,
                 "dataPathOrg": "HakuPlay",
@@ -484,9 +510,27 @@ public struct RuntimeLauncher: Sendable {
                 "fixedAspectRatio": resolvedConfig.mkxpZFixedAspectRatio,
                 "frameSkip": resolvedConfig.mkxpZFrameSkip,
                 "solidFonts": resolvedConfig.mkxpZSolidFonts,
+                "debugMode": resolvedConfig.enableNativeDebugMode,
                 "allowSymlinks": true,
                 "pathCache": false
             ]
+            var preloadScripts: [String] = []
+            if resolvedConfig.enableMkxpCheatMenu {
+                let cheatURL = try RGSSCheatMenuGenerator.writeScript(to: configDirectoryURL, fm: fm)
+                preloadScripts.append(cheatURL.path)
+            }
+            var mountedRBCount = 0
+            for rawPath in resolvedConfig.mountedTrainerScripts {
+                guard rawPath.lowercased().hasSuffix(".rb") else { continue }
+                let scriptURL = URL(fileURLWithPath: rawPath).standardizedFileURL
+                if fm.fileExists(atPath: scriptURL.path), !preloadScripts.contains(scriptURL.path) {
+                    preloadScripts.append(scriptURL.path)
+                    mountedRBCount += 1
+                }
+            }
+            if !preloadScripts.isEmpty {
+                configObj["preloadScript"] = preloadScripts
+            }
             let configData = try JSONSerialization.data(
                 withJSONObject: configObj,
                 options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -498,6 +542,17 @@ public struct RuntimeLauncher: Sendable {
                 fm: fm
             )
 
+            var mkxpNotes = ["Isolated per-game mkxp-z launcher & \(isolated.activeConfigURL.path) (RGSS v\(rgssVersion), zero shared mkxp.json race)."]
+            if resolvedConfig.enableNativeDebugMode {
+                mkxpNotes.append("Native Debug Mode: debugMode=true (F9 / Ctrl no-clip).")
+            }
+            if resolvedConfig.enableMkxpCheatMenu {
+                mkxpNotes.append("Built-in F8 Cheat Menu: playfolio_cheat.rb attached via preloadScript.")
+            }
+            if mountedRBCount > 0 {
+                mkxpNotes.append("Mounted trainer scripts: \(mountedRBCount) .rb file(s).")
+            }
+
             return LaunchPlan(
                 backend: .mkxpZ,
                 executableURL: isolated.executableURL,
@@ -505,7 +560,7 @@ public struct RuntimeLauncher: Sendable {
                 workingDirectoryURL: proxyDir,
                 environment: env,
                 generatedConfigURL: isolated.activeConfigURL,
-                notes: ["Isolated per-game mkxp-z launcher & \(isolated.activeConfigURL.path) (RGSS v\(rgssVersion), zero shared mkxp.json race)."]
+                notes: mkxpNotes
             )
 
         case .kirikiriSDL2:
@@ -640,6 +695,11 @@ public struct RuntimeLauncher: Sendable {
                 args.append("--user-data-dir=\(profileDir.path)")
             }
             args.append(targetDir.path)
+            if resolvedConfig.enableNativeDebugMode,
+               (game.engine == .rpgMakerMV || game.engine == .rpgMakerMZ),
+               !game.customArguments.contains(where: { $0.caseInsensitiveCompare("test") == .orderedSame }) {
+                args.append("test")
+            }
             args.append(contentsOf: game.customArguments)
             return LaunchPlan(
                 backend: .nwjs,

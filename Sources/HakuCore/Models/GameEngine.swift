@@ -196,6 +196,10 @@ public enum GameEngine: String, Codable, CaseIterable, Identifiable, Sendable, H
         }
     }
 
+    public var isRPGMaker: Bool {
+        self == .rpgMakerMV || self == .rpgMakerMZ || self == .rpgMakerRGSS || self == .rpgMaker2k
+    }
+
     public var defaultBackend: RuntimeBackend {
         switch self {
         case .rpgMakerMV, .rpgMakerMZ, .tyrano, .html5:
@@ -497,6 +501,7 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
     public var enhancementModeOverride: EnhancementMode?
     public var enhancementLimitOverride: EnhancementLimit?
     public var engineOverrides: EngineLaunchOverrides?
+    public var trainerConfig: RPGMakerTrainerConfig?
     public var isFavorite: Bool
     public var playTimeSeconds: TimeInterval
     public var lastPlayedAt: Date?
@@ -524,6 +529,7 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
         enhancementModeOverride: EnhancementMode? = nil,
         enhancementLimitOverride: EnhancementLimit? = nil,
         engineOverrides: EngineLaunchOverrides? = nil,
+        trainerConfig: RPGMakerTrainerConfig? = nil,
         isFavorite: Bool = false,
         playTimeSeconds: TimeInterval = 0,
         lastPlayedAt: Date? = nil,
@@ -550,6 +556,7 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
         self.enhancementModeOverride = enhancementModeOverride
         self.enhancementLimitOverride = enhancementLimitOverride
         self.engineOverrides = engineOverrides
+        self.trainerConfig = trainerConfig
         self.isFavorite = isFavorite
         self.playTimeSeconds = playTimeSeconds
         self.lastPlayedAt = lastPlayedAt

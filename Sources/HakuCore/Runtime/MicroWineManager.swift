@@ -645,7 +645,8 @@ public struct MicroWineManager: Sendable {
         targetExeURL: URL,
         prefixURL: URL,
         saveDirectoryURL: URL,
-        configOverride: WineGameConfig? = nil
+        configOverride: WineGameConfig? = nil,
+        enableDebugTestMode: Bool = false
     ) -> (environment: [String: String], arguments: [String], notes: [String]) {
         let config = configOverride ?? game.wineConfig ?? WineGameConfig()
         var env = ProcessInfo.processInfo.environment
@@ -736,6 +737,14 @@ public struct MicroWineManager: Sendable {
             "Micro-Wine prefix: \(prefixURL.lastPathComponent)",
             "Locale: \(localeValue) · ESync: \(config.enableESync ? "ON" : "OFF")"
         ]
+        if enableDebugTestMode && game.engine.isRPGMaker {
+            let debugFlag = Self.rpgMakerWindowsDebugFlag(for: game)
+            let alreadyPresent = args.contains { $0.caseInsensitiveCompare(debugFlag) == .orderedSame }
+            if !alreadyPresent {
+                args.append(debugFlag)
+            }
+            notes.append("Native Debug Mode: \(debugFlag)")
+        }
         if useDXMT {
             if dxmtInspection.isSwapchainUpscalingActive, let factor = dxmtInspection.effectiveFactor {
                 let factorStr = factor.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f", factor) : String(format: "%.1f", factor)
@@ -750,6 +759,21 @@ public struct MicroWineManager: Sendable {
             notes.append("Metal HUD: ON")
         }
         return (env, args, notes)
+    }
+
+    public static func rpgMakerWindowsDebugFlag(for game: GameEntry, fm: FileManager = .default) -> String {
+        switch game.engine {
+        case .rpgMakerRGSS:
+            let isXP = fm.fileExists(atPath: game.rootURL.appendingPathComponent("Data/Scripts.rxdata").path)
+                || fm.fileExists(atPath: game.rootURL.appendingPathComponent("Game.rgssad").path)
+            return isXP ? "debug" : "test"
+        case .rpgMaker2k:
+            return "TestPlay"
+        case .rpgMakerMV, .rpgMakerMZ:
+            return "test"
+        default:
+            return "test"
+        }
     }
 
     // MARK: - Prefix Provisioning & CJK Registry Setup

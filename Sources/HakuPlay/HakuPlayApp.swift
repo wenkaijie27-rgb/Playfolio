@@ -282,6 +282,11 @@ struct PlayfolioApp: App {
                     appState.openAITroubleshooter()
                 }
 
+                Button(t("RPG Maker 离线存档编辑器...", "RPG Maker Offline Save Editor...")) {
+                    appState.openSaveEditor()
+                }
+                .disabled(!appState.games.contains(where: { $0.engine.isRPGMaker }))
+
                 Button(t("全部运行中游戏静音 / 恢复", "Mute / Unmute All Games")) {
                     appState.toggleMuteAllRunningSessions()
                 }
