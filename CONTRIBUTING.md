@@ -40,4 +40,4 @@ Thank you for helping improve **Playfolio** — an open-source, lightweight, nat
 2. Run `./scripts/test.sh` and both `./scripts/build-app.sh` variants before submitting a pull request.
 3. Keep `PROGRESS.md` updated when introducing user-facing capabilities or compatibility fixes.
 
-The Swift executable product is Playfolio. Keep the internal HakuPlay target, existing bundle identifiers, preference keys, update repository and storage roots compatible with earlier releases. The V7 icon sources are in `Resources/AppIcon.icon` with matching light and dark ICNS files.
+The Swift executable product is Playfolio. Keep the internal HakuPlay target, existing bundle identifiers, preference keys, and storage roots compatible with earlier releases. The Amber-02 Icon Composer sources are in `Resources/Playfolio.icon` with matching light/dark ICNS files and 6-state PNG renditions in `Resources/icons/`.

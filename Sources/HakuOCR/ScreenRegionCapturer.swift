@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import HakuCore
+import os
 @preconcurrency import ScreenCaptureKit
 
 public enum ScreenCaptureError: LocalizedError, Sendable {
@@ -153,8 +154,41 @@ public enum WindowCaptureRegion: Equatable, Hashable, Sendable {
     }
 }
 
-public struct ScreenRegionCapturer: Sendable {
-    public init() {}
+public final class ScreenRegionCapturer: @unchecked Sendable {
+    private static let cachedPrimaryScreenHeight = OSAllocatedUnfairLock<CGFloat>(initialState: 0)
+    private static let screenObserverToken: OSAllocatedUnfairLock<Bool> = OSAllocatedUnfairLock(initialState: false)
+    private let cachedWindows = OSAllocatedUnfairLock<[CGWindowID: SCWindow]>(initialState: [:])
+
+    public init() {
+        Self.ensureScreenHeightObserver()
+    }
+
+    private static func ensureScreenHeightObserver() {
+        let shouldInstall = screenObserverToken.withLock { installed -> Bool in
+            if installed { return false }
+            installed = true
+            return true
+        }
+        guard shouldInstall else { return }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { updateCachedPrimaryScreenHeight() }
+        } else {
+            Task { @MainActor in updateCachedPrimaryScreenHeight() }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { updateCachedPrimaryScreenHeight() }
+        }
+    }
+
+    @MainActor
+    private static func updateCachedPrimaryScreenHeight() {
+        let h = NSScreen.screens.first?.frame.height ?? 0
+        cachedPrimaryScreenHeight.withLock { $0 = h }
+    }
 
     public func hasPermission() -> Bool {
         CGPreflightScreenCaptureAccess()
@@ -197,7 +231,13 @@ public struct ScreenRegionCapturer: Sendable {
             throw ScreenCaptureError.permissionDenied
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        await Self.updateCachedPrimaryScreenHeight()
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        var winCache: [CGWindowID: SCWindow] = [:]
+        winCache.reserveCapacity(content.windows.count)
+        for win in content.windows { winCache[win.windowID] = win }
+        let snapshot = winCache
+        cachedWindows.withLock { $0 = snapshot }
 
         var targets: [CaptureTargetWindow] = []
         targets.reserveCapacity(content.windows.count)
@@ -248,27 +288,54 @@ public struct ScreenRegionCapturer: Sendable {
             throw ScreenCaptureError.permissionDenied
         }
 
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
-            throw ScreenCaptureError.windowNotFound
+        let cachedTarget = cachedWindows.withLock { $0[windowID] }
+        let scWindow: SCWindow
+        var usedCache = false
+        if let cachedTarget {
+            scWindow = cachedTarget
+            usedCache = true
+        } else {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let found = content.windows.first(where: { $0.windowID == windowID }) else {
+                throw ScreenCaptureError.windowNotFound
+            }
+            scWindow = found
+            cachedWindows.withLock { $0[windowID] = found }
         }
 
-        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
-        let config = SCStreamConfiguration()
         let scale = await MainActor.run {
+            Self.updateCachedPrimaryScreenHeight()
             let center = CGPoint(x: scWindow.frame.midX, y: scWindow.frame.midY)
             let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
             let appKitCenter = CGPoint(x: center.x, y: primaryHeight - center.y)
             return NSScreen.screens.first(where: { $0.frame.contains(appKitCenter) })?.backingScaleFactor ?? 2.0
         }
-        let targetW = max(1, Int(scWindow.frame.width * scale))
-        let targetH = max(1, Int(scWindow.frame.height * scale))
-        config.width = min(targetW, 3840)
-        config.height = min(targetH, 2400)
-        config.showsCursor = false
-        config.scalesToFit = true
 
-        let fullImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        func captureImage(for targetWin: SCWindow) async throws -> CGImage {
+            let filter = SCContentFilter(desktopIndependentWindow: targetWin)
+            let config = SCStreamConfiguration()
+            let targetW = max(1, Int(targetWin.frame.width * scale))
+            let targetH = max(1, Int(targetWin.frame.height * scale))
+            config.width = min(targetW, 3840)
+            config.height = min(targetH, 2400)
+            config.showsCursor = false
+            config.scalesToFit = true
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+
+        let fullImage: CGImage
+        do {
+            fullImage = try await captureImage(for: scWindow)
+        } catch {
+            guard usedCache else { throw error }
+            _ = cachedWindows.withLock { $0.removeValue(forKey: windowID) }
+            let refreshed = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let freshWin = refreshed.windows.first(where: { $0.windowID == windowID }) else {
+                throw ScreenCaptureError.windowNotFound
+            }
+            cachedWindows.withLock { $0[windowID] = freshWin }
+            fullImage = try await captureImage(for: freshWin)
+        }
         if case .fullWindow = region {
             return fullImage
         }
@@ -293,11 +360,13 @@ public struct ScreenRegionCapturer: Sendable {
         }
         let primaryScreenHeight: CGFloat
         if Thread.isMainThread {
-            primaryScreenHeight = MainActor.assumeIsolated { NSScreen.screens.first?.frame.height ?? 0 }
-        } else {
-            primaryScreenHeight = DispatchQueue.main.sync {
-                NSScreen.screens.first?.frame.height ?? 0
+            primaryScreenHeight = MainActor.assumeIsolated {
+                let h = NSScreen.screens.first?.frame.height ?? 0
+                cachedPrimaryScreenHeight.withLock { $0 = h }
+                return h
             }
+        } else {
+            primaryScreenHeight = cachedPrimaryScreenHeight.withLock { $0 }
         }
         return CGRect(
             x: quartzRect.minX,

@@ -67,8 +67,8 @@ struct TranslationSettingsView: View {
                     HakuToggleSwitch(isOn: $state.translationSettings.enableLiveOCRTranslation, isMini: true)
                 }
 
-                // 3 Engine Radio Cards with visible checkmarks
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], alignment: .leading, spacing: 10) {
+                // 4 Engine Radio Cards in a crisp 2×2 grid with visible checkmarks
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], alignment: .leading, spacing: 10) {
                     ForEach(OnlineTranslationEngine.allCases) { eng in
                         let selected = appState.translationSettings.engine == eng
                         Button {

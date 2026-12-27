@@ -10,6 +10,7 @@ public final class AppSettings {
     private struct StoragePayload: Codable {
         var appLanguage: AppLanguage = .system
         var appAppearanceMode: AppAppearanceMode = .system
+        var appIconStyle: AppIconStyle = .system
         var buttonHoverStyle: ButtonHoverStyle = .appleTVParallax
         var hasCompletedOnboarding: Bool = false
         var keepResidentInMenuBar: Bool = true
@@ -57,6 +58,7 @@ public final class AppSettings {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .system
             appAppearanceMode = try c.decodeIfPresent(AppAppearanceMode.self, forKey: .appAppearanceMode) ?? .system
+            appIconStyle = try c.decodeIfPresent(AppIconStyle.self, forKey: .appIconStyle) ?? .system
             buttonHoverStyle = try c.decodeIfPresent(ButtonHoverStyle.self, forKey: .buttonHoverStyle) ?? .appleTVParallax
             hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
             keepResidentInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .keepResidentInMenuBar) ?? true
@@ -113,6 +115,10 @@ public final class AppSettings {
 
     public var appAppearanceMode: AppAppearanceMode {
         didSet { storedPayload.appAppearanceMode = appAppearanceMode; persistPayload() }
+    }
+
+    public var appIconStyle: AppIconStyle {
+        didSet { storedPayload.appIconStyle = appIconStyle; persistPayload() }
     }
 
     public var buttonHoverStyle: ButtonHoverStyle {
@@ -336,6 +342,7 @@ public final class AppSettings {
         self.isLoading = true
         self.appLanguage = normalizedPayload.appLanguage
         self.appAppearanceMode = normalizedPayload.appAppearanceMode
+        self.appIconStyle = normalizedPayload.appIconStyle
         self.buttonHoverStyle = normalizedPayload.buttonHoverStyle
         self.hasCompletedOnboarding = normalizedPayload.hasCompletedOnboarding
         self.keepResidentInMenuBar = normalizedPayload.keepResidentInMenuBar
@@ -453,6 +460,7 @@ public final class AppSettings {
         let prevOnboarding = hasCompletedOnboarding
         appLanguage = .system
         appAppearanceMode = .system
+        appIconStyle = .system
         buttonHoverStyle = .appleTVParallax
         keepResidentInMenuBar = true
         confirmQuitWithRunningGames = true
@@ -525,6 +533,7 @@ public final class AppSettings {
 
     public func resetAppearanceAndPopoverToDefaults() {
         appAppearanceMode = .system
+        appIconStyle = .system
         buttonHoverStyle = .appleTVParallax
         resetPopoverLayout()
         pinnedMenuBarItems = []

@@ -444,7 +444,7 @@ public final class AppState {
     }
 
     public func applyAppearanceAndHoverStyle() {
-        AppearanceManager.apply(settings.appAppearanceMode)
+        AppearanceManager.apply(settings.appAppearanceMode, iconStyle: settings.appIconStyle)
         parallaxStore.hoverStyle = settings.buttonHoverStyle
         appearancePreviewParallax.hoverStyle = settings.buttonHoverStyle
         ocrController?.updateAppearance(settings.appAppearanceMode.nsAppearance)
@@ -1938,8 +1938,16 @@ public final class AppState {
     }
 
     public func refreshDiagnosticSessions() {
-        recentDiagnosticSessions = diagnosticsStore.listRecentSessions(limit: 200)
-        diagnosticStorageStats = diagnosticsStore.storageStats()
+        let store = diagnosticsStore
+        Task.detached(priority: .utility) { [weak self] in
+            let sessions = store.listRecentSessions(limit: 200)
+            let stats = store.storageStats()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.recentDiagnosticSessions = sessions
+                self.diagnosticStorageStats = stats
+            }
+        }
     }
 
     public func syncDiagnosticRetentionPolicy() {

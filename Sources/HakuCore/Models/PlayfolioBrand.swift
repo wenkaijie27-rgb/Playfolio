@@ -17,7 +17,7 @@ public enum PlayfolioBrand {
 
     public static var gitRepoURL: String {
         (Bundle.main.infoDictionary?["PlayfolioGitRepoURL"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "https://github.com/wenkaijie27-rgb/HakuPlay"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "https://github.com/wenkaijie27-rgb/Playfolio"
     }
 }
 

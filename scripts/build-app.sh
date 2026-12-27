@@ -163,22 +163,33 @@ GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short=12 HEAD 2>/dev/null || echo "
 /usr/libexec/PlistBuddy -c "Delete :PlayfolioGitCommit" "$CONTENTS_DIR/Info.plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :PlayfolioGitCommit string $GIT_COMMIT" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :PlayfolioGitRepoURL" "$CONTENTS_DIR/Info.plist" >/dev/null 2>&1 || true
-/usr/libexec/PlistBuddy -c "Add :PlayfolioGitRepoURL string https://github.com/wenkaijie27-rgb/HakuPlay" "$CONTENTS_DIR/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :PlayfolioGitRepoURL string https://github.com/wenkaijie27-rgb/Playfolio" "$CONTENTS_DIR/Info.plist"
 cp -X "$ICNS_FILE" "$BUNDLE_RESOURCES_DIR/AppIcon.icns"
 cp -X "$RESOURCES_DIR/AppIconNight.icns" "$BUNDLE_RESOURCES_DIR/AppIconNight.icns"
-# Full Xcode can embed layered Icon Composer renditions for system appearances.
-if xcrun --find actool >/dev/null 2>&1; then
+if [[ -d "$RESOURCES_DIR/icons" ]]; then
+  mkdir -p "$BUNDLE_RESOURCES_DIR/icons"
+  cp -X "$RESOURCES_DIR/icons/"*.png "$BUNDLE_RESOURCES_DIR/icons/"
+fi
+# Embed layered Icon Composer renditions (Assets.car) for macOS 26/27 native 6-state Liquid Glass appearances.
+if [[ -d "$RESOURCES_DIR/Playfolio.icon" ]] && xcrun --find actool >/dev/null 2>&1; then
   min_os=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$INFO_PLIST")
   catalog=$(mktemp -d "$SCRATCH/icons.XXXXXX")
-  if xcrun actool "$RESOURCES_DIR/AppIcon.icon" --compile "$catalog" --platform macosx \
-       --target-device mac --minimum-deployment-target "$min_os" --app-icon AppIcon \
-       --output-partial-info-plist "$catalog/partial.plist" && [[ -s "$catalog/Assets.car" ]]; then
-    cp "$catalog/Assets.car" "$BUNDLE_RESOURCES_DIR/"
-    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$CONTENTS_DIR/Info.plist"
+  if xcrun actool "$RESOURCES_DIR/Playfolio.icon" --compile "$catalog" --platform macosx \
+       --target-device mac --minimum-deployment-target "$min_os" --app-icon Playfolio \
+       --output-partial-info-plist "$catalog/partial.plist" >/dev/null 2>&1 && [[ -s "$catalog/Assets.car" ]]; then
+    cp -X "$catalog/Assets.car" "$BUNDLE_RESOURCES_DIR/Assets.car"
+    /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$CONTENTS_DIR/Info.plist" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string Playfolio" "$CONTENTS_DIR/Info.plist"
+    echo "==> Embedded Icon Composer Assets.car (compiled locally)."
   else
-    echo "Using V7 ICNS fallback (asset catalog unavailable)." >&2
+    echo "Using Amber-02 ICNS fallback (actool failed)." >&2
   fi
   rm -rf "$catalog"
+elif [[ -s "$RESOURCES_DIR/Assets.car" ]]; then
+  cp -X "$RESOURCES_DIR/Assets.car" "$BUNDLE_RESOURCES_DIR/Assets.car"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$CONTENTS_DIR/Info.plist" >/dev/null 2>&1 || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string Playfolio" "$CONTENTS_DIR/Info.plist"
+  echo "==> Embedded prebuilt macOS 26/27 Assets.car for Playfolio."
 fi
 xattr -cr "$APP_BUNDLE"
 

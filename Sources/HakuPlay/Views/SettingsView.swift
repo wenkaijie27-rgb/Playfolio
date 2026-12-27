@@ -461,6 +461,51 @@ struct SettingsView: View {
                     }
                 }
             }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SettingRowLabel(
+                    t("应用图标风格", "App Icon Style"),
+                    hint: t("选择「跟随系统」时，macOS 26/27 将通过原生 Assets.car 自动呈现 6 态液态玻璃图标（默认/深色/透明/着色）。手动指定后将立即同步至程序坞与应用内图标。", "System mode uses macOS 26/27 native 6-state Liquid Glass (Assets.car). Picking a manual variant updates both the Dock and in-app icon immediately.")
+                )
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(AppIconStyle.allCases) { style in
+                        let isSelected = appState.settings.appIconStyle == style
+                        Button {
+                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换应用图标风格", titleEn: "Change App Icon Style") {
+                                appState.settings.appIconStyle = style
+                                appState.applyAppearanceAndHoverStyle()
+                            }
+                        } label: {
+                            VStack(spacing: 5) {
+                                PlayfolioIcon(size: 38, style: style)
+                                HStack(spacing: 4) {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    Text(style.localizedTitle(lang))
+                                        .font(.caption2.weight(isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 7)
+                            .background(
+                                isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.045),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
+                    }
+                }
+            }
+            .id("section-icon-style")
         }
 
         Section(t("窗口与常驻", "Window & Resident")) {

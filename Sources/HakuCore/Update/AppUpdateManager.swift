@@ -186,7 +186,7 @@ public final class AppUpdateManager {
 
     public nonisolated static func bundleRepositorySlug() -> String {
         (Bundle.main.infoDictionary?["HakuPlayGitHubRepo"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "wenkaijie27-rgb/HakuPlay"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "wenkaijie27-rgb/Playfolio"
     }
 
     public var currentVersionBadge: String {
@@ -516,7 +516,7 @@ public final class AppUpdateManager {
     public nonisolated static func parseLatestRelease(
         data: Data,
         edition: AppEdition,
-        repositorySlug: String = "wenkaijie27-rgb/HakuPlay"
+        repositorySlug: String = "wenkaijie27-rgb/Playfolio"
     ) throws -> AppReleaseInfo {
         let payload = try JSONDecoder().decode(GitHubLatestReleasePayload.self, from: data)
         guard let version = SemanticVersion(parsing: payload.tag_name) else {

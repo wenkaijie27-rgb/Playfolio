@@ -219,16 +219,25 @@ struct Stage11OnlineTranslationTests {
         #expect(AppleNativeTranslator.isPredominantlyTargetLanguage("Welcome, adventurer! This is a test village.", target: .english) == true)
     }
 
-    @Test("GoogleWebTranslator uses GET for short single-line queries and POST form body for long/multiline text")
+    @Test("GoogleWebTranslator uses unified POST form body with Chrome User-Agent across gtx and clients5 endpoints")
     func googleGTXRequestMethod() throws {
         let shortReq = try GoogleWebTranslator.makeGTXRequest(text: "こんにちは", source: .auto, target: .zhHans)
-        #expect(shortReq.httpMethod == "GET")
+        #expect(shortReq.httpMethod == "POST")
+        #expect(shortReq.value(forHTTPHeaderField: "User-Agent") == GoogleWebTranslator.browserUserAgent)
+        #expect(shortReq.httpBody != nil)
+        let shortBody = String(decoding: shortReq.httpBody!, as: UTF8.self)
+        #expect(shortBody.hasPrefix("q="))
 
-        let multiReq = try GoogleWebTranslator.makeGTXRequest(text: "line one\nline two", source: .auto, target: .zhHans)
-        #expect(multiReq.httpMethod == "POST")
-        #expect(multiReq.httpBody != nil)
-        let body = String(decoding: multiReq.httpBody!, as: UTF8.self)
-        #expect(body.hasPrefix("q="))
+        let c5Req = try GoogleWebTranslator.makeGTXRequest(
+            text: "line one\nline two",
+            source: .auto,
+            target: .zhHans,
+            endpointURL: "https://clients5.google.com/translate_a/t",
+            isClients5: true
+        )
+        #expect(c5Req.httpMethod == "POST")
+        #expect(c5Req.url?.host == "clients5.google.com")
+        #expect(c5Req.url?.query?.contains("client=dict-chrome-ex") == true)
     }
 
     @Test("OCRLanguagePreset defaults to multi-language auto mode")

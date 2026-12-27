@@ -14,6 +14,7 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
     case restoreAllDefaults
     // Appearance & Popover Studio
     case appearanceMode
+    case appIconStyle
     case buttonHoverStyle
     case telemetryOnlyWhenGaming
     case popoverStudioJump
@@ -68,6 +69,7 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
         case .screenRecordingPermission, .accessibilityPermission: "section-permissions"
         case .settingsBackup, .restoreAllDefaults: "section-backup"
         case .appearanceMode, .buttonHoverStyle: "section-appearance"
+        case .appIconStyle: "section-icon-style"
         case .telemetryOnlyWhenGaming, .popoverStudioJump: "section-popover-studio"
         case .defaultGameSpeed, .defaultGameVolume, .defaultStartMuted: "section-speed-audio"
         case .enhancementMode, .enhancementLimit: "section-enhancement"
@@ -211,6 +213,15 @@ public enum SettingsSearchCatalog {
             subtitleZh: "跟随系统 / 浅色 / 深色",
             subtitleEn: "Follow System / Light / Dark",
             keywords: ["theme", "dark", "light", "system", "appearance", "外观", "深色", "浅色", "主题", "玻璃"],
+            isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .appIconStyle,
+            categoryZh: "通用", categoryEn: "General",
+            titleZh: "应用图标风格", titleEn: "App Icon Style",
+            subtitleZh: "跟随系统（6 态液态玻璃）或手动指定浅色/深色/透明/着色图标",
+            subtitleEn: "Follow macOS 6-state Liquid Glass or pick a Light/Dark/Clear/Tinted icon",
+            keywords: ["icon", "app icon", "dock", "liquid glass", "clear", "tinted", "dark", "amber", "图标", "应用图标", "夜间图标", "液态玻璃", "透明图标", "着色图标", "琥珀"],
             isAdvanced: false, targetSection: "general"
         ),
         SettingsSearchDescriptor(

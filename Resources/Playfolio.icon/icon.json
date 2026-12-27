@@ -1,0 +1,159 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.96863,0.89412,0.78824,1.00000",
+          "srgb:0.85098,0.70980,0.69804,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.26275,0.17255,0.17255,1.00000",
+          "srgb:0.12941,0.07843,0.15294,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Portal",
+      "layers": [
+        {
+          "image-name": "Portal.svg",
+          "name": "Portal",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.14
+      },
+      "specular": true
+    },
+    {
+      "name": "VanillaDetail",
+      "layers": [
+        {
+          "image-name": "VanillaDetail.svg",
+          "name": "VanillaDetail",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": false
+    },
+    {
+      "name": "Vanilla",
+      "layers": [
+        {
+          "image-name": "Vanilla.svg",
+          "name": "Vanilla",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.29
+      },
+      "specular": true
+    },
+    {
+      "name": "CoralDetail",
+      "layers": [
+        {
+          "image-name": "CoralDetail.svg",
+          "name": "CoralDetail",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": false
+    },
+    {
+      "name": "Coral",
+      "layers": [
+        {
+          "image-name": "Coral.svg",
+          "name": "Coral",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.26
+      },
+      "specular": true
+    },
+    {
+      "name": "HoneyDetail",
+      "layers": [
+        {
+          "image-name": "HoneyDetail.svg",
+          "name": "HoneyDetail",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": false
+    },
+    {
+      "name": "Honey",
+      "layers": [
+        {
+          "image-name": "Honey.svg",
+          "name": "Honey",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.28
+      },
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

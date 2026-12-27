@@ -14,7 +14,7 @@
 | 诊断日志根目录 | `~/Library/Application Support/HakuPlay/Diagnostics/`（按游戏子目录 `games/<slug>-<id>/` 存放，兼容读取旧版 `sessions/`） | 同左 |
 | 汉化副本默认目录 | `~/Library/Application Support/HakuPlay/TranslatedGames/` | 同左 |
 | 受管运行时目录 | `~/Library/Application Support/HakuPlay/Runtimes/` | 同左 |
-| GitHub 仓库 | `https://github.com/wenkaijie27-rgb/HakuPlay` | 同左 |
+| GitHub 仓库 | `https://github.com/wenkaijie27-rgb/Playfolio` | 同左 |
 
 ## 2. 双架构对等与硬件决策
 

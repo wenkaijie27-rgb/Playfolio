@@ -824,12 +824,20 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private func startDockFollowLoop() {
         dockFollowTask?.cancel()
         dockFollowTask = Task { [weak self] in
+            var stationaryTicks = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
+                let delayMs = stationaryTicks >= 4 ? 600 : 250
+                try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled else { break }
                 guard let self, self.isSessionOpen, self.attachedParentWindow == nil,
                       self.state.dockToGame, let wid = self.state.selectedWindowID else { continue }
+                let prevFrame = self.lastDockedGameFrame
                 self.dockBesideBoundWindow(windowID: wid, force: false)
+                if self.lastDockedGameFrame.equalTo(prevFrame) {
+                    stationaryTicks = min(stationaryTicks + 1, 10)
+                } else {
+                    stationaryTicks = 0
+                }
             }
         }
     }

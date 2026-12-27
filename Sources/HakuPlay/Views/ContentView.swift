@@ -87,7 +87,7 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 204, ideal: 224, max: 260)
             .safeAreaInset(edge: .top, spacing: 4) {
                 HStack(spacing: 10) {
-                    PlayfolioIcon(size: 34)
+                    PlayfolioIcon(size: 34, style: appState.settings.appIconStyle)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(PlayfolioBrand.name)
                             .font(.headline.weight(.bold))

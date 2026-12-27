@@ -7,6 +7,7 @@ import NaturalLanguage
 public enum OnlineTranslationEngine: String, Codable, CaseIterable, Identifiable, Sendable, Hashable {
     case appleNative
     case googleTranslate
+    case microsoftTranslate
     case customOpenAI
 
     public var id: String { rawValue }
@@ -17,6 +18,8 @@ public enum OnlineTranslationEngine: String, Codable, CaseIterable, Identifiable
             return L10n.t("Apple 原生翻译", "Apple Native Translation", lang)
         case .googleTranslate:
             return L10n.t("Google 在线翻译", "Google Translate (Online)", lang)
+        case .microsoftTranslate:
+            return L10n.t("Microsoft 免费翻译", "Microsoft Translate", lang)
         case .customOpenAI:
             return L10n.t("自定义 OpenAI 接口", "Custom OpenAI-Compatible API", lang)
         }
@@ -28,6 +31,8 @@ public enum OnlineTranslationEngine: String, Codable, CaseIterable, Identifiable
             return L10n.t("Apple 原生", "Apple Native", lang)
         case .googleTranslate:
             return L10n.t("Google 在线", "Google", lang)
+        case .microsoftTranslate:
+            return "Microsoft"
         case .customOpenAI:
             return L10n.t("自定义接口", "Custom API", lang)
         }
@@ -38,7 +43,9 @@ public enum OnlineTranslationEngine: String, Codable, CaseIterable, Identifiable
         case .appleNative:
             return L10n.t("复用 macOS 系统语言包 · 零模型内置", "Uses macOS system language packs · No bundled models", lang)
         case .googleTranslate:
-            return L10n.t("0 MB 本地占用 · 开箱即用", "0 MB local footprint · Zero config", lang)
+            return L10n.t("多端点容灾 · 0 MB 占用", "Multi-endpoint · 0 MB local", lang)
+        case .microsoftTranslate:
+            return L10n.t("免密钥在线翻译 · 0 MB 占用", "Free online · 0 MB footprint", lang)
         case .customOpenAI:
             return L10n.t("Ollama / DeepSeek / OpenAI 兼容", "Ollama / DeepSeek / OpenAI API", lang)
         }
@@ -48,6 +55,7 @@ public enum OnlineTranslationEngine: String, Codable, CaseIterable, Identifiable
         switch self {
         case .appleNative: return "apple.logo"
         case .googleTranslate: return "globe"
+        case .microsoftTranslate: return "network"
         case .customOpenAI: return "sparkles"
         }
     }
@@ -85,6 +93,17 @@ public enum TranslationLanguageCode: String, Codable, CaseIterable, Identifiable
         case .korean: return "ko"
         case .zhHans: return "zh-CN"
         case .zhHant: return "zh-TW"
+        }
+    }
+
+    public var microsoftCode: String {
+        switch self {
+        case .auto: return ""
+        case .japanese: return "ja"
+        case .english: return "en"
+        case .korean: return "ko"
+        case .zhHans: return "zh-Hans"
+        case .zhHant: return "zh-Hant"
         }
     }
 
@@ -364,50 +383,122 @@ public actor GoogleWebTranslator {
         return result
     }
 
+    public static let browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    public static func formURLEncode(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    public static func chunkText(_ text: String, maxChars: Int = 2400) -> [String] {
+        guard text.count > maxChars, maxChars > 0 else { return [text] }
+        let paragraphs = text.components(separatedBy: "\n")
+        var chunks: [String] = []
+        var current = ""
+        for (idx, para) in paragraphs.enumerated() {
+            let suffix = (idx == paragraphs.count - 1) ? "" : "\n"
+            let piece = para + suffix
+            if current.isEmpty {
+                if piece.count <= maxChars {
+                    current = piece
+                } else {
+                    var start = piece.startIndex
+                    while start < piece.endIndex {
+                        let end = piece.index(start, offsetBy: maxChars, limitedBy: piece.endIndex) ?? piece.endIndex
+                        chunks.append(String(piece[start..<end]))
+                        start = end
+                    }
+                }
+            } else if current.count + piece.count <= maxChars {
+                current += piece
+            } else {
+                chunks.append(current)
+                if piece.count <= maxChars {
+                    current = piece
+                } else {
+                    var start = piece.startIndex
+                    while start < piece.endIndex {
+                        let end = piece.index(start, offsetBy: maxChars, limitedBy: piece.endIndex) ?? piece.endIndex
+                        chunks.append(String(piece[start..<end]))
+                        start = end
+                    }
+                    current = ""
+                }
+            }
+        }
+        if !current.isEmpty { chunks.append(current) }
+        return chunks.isEmpty ? [text] : chunks
+    }
+
+    public static func parseClients5Response(_ data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+        if let str = obj as? String, !str.isEmpty {
+            return str
+        }
+        if let arr = obj as? [Any], let first = arr.first {
+            if let pair = first as? [Any], let txt = pair.first as? String, !txt.isEmpty {
+                return txt
+            }
+            if let txt = first as? String, !txt.isEmpty {
+                return txt
+            }
+        }
+        return nil
+    }
+
+    public static func withHardTimeout<T: Sendable>(
+        seconds: Double,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: .milliseconds(max(50, Int(seconds * 1000))))
+                throw TranslationError.networkUnavailable("Translation request timed out after \(Int(seconds))s.")
+            }
+            guard let first = try await group.next() else {
+                group.cancelAll()
+                throw CancellationError()
+            }
+            group.cancelAll()
+            return first
+        }
+    }
+
     public static func makeGTXRequest(
         text: String,
         source: TranslationLanguageCode,
-        target: TranslationLanguageCode
+        target: TranslationLanguageCode,
+        endpointURL: String = "https://translate.googleapis.com/translate_a/single",
+        isClients5: Bool = false
     ) throws -> URLRequest {
-        let usePOST = text.utf8.count > 180 || text.contains("\n")
-        var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")!
-        if usePOST {
+        var components = URLComponents(string: endpointURL)!
+        if isClients5 {
+            components.queryItems = [
+                URLQueryItem(name: "client", value: "dict-chrome-ex"),
+                URLQueryItem(name: "sl", value: source.googleCode),
+                URLQueryItem(name: "tl", value: target.googleCode)
+            ]
+        } else {
             components.queryItems = [
                 URLQueryItem(name: "client", value: "gtx"),
                 URLQueryItem(name: "sl", value: source.googleCode),
                 URLQueryItem(name: "tl", value: target.googleCode),
                 URLQueryItem(name: "dt", value: "t")
             ]
-            guard let url = components.url else {
-                throw TranslationError.invalidEndpoint("https://translate.googleapis.com/translate_a/single")
-            }
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.timeoutInterval = 12
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-            var bodyAllowed = CharacterSet.urlQueryAllowed
-            bodyAllowed.remove(charactersIn: "&+=?")
-            let encoded = text.addingPercentEncoding(withAllowedCharacters: bodyAllowed) ?? text
-            request.httpBody = Data("q=\(encoded)".utf8)
-            return request
-        } else {
-            components.queryItems = [
-                URLQueryItem(name: "client", value: "gtx"),
-                URLQueryItem(name: "sl", value: source.googleCode),
-                URLQueryItem(name: "tl", value: target.googleCode),
-                URLQueryItem(name: "dt", value: "t"),
-                URLQueryItem(name: "q", value: text)
-            ]
-            guard let url = components.url else {
-                throw TranslationError.invalidEndpoint("https://translate.googleapis.com/translate_a/single")
-            }
-            var request = URLRequest(url: url)
-            request.httpMethod = "GET"
-            request.timeoutInterval = 12
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            return request
         }
+        guard let url = components.url else {
+            throw TranslationError.invalidEndpoint(endpointURL)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.httpBody = Data("q=\(formURLEncode(text))".utf8)
+        return request
     }
 
     private func translateGTX(
@@ -415,30 +506,111 @@ public actor GoogleWebTranslator {
         source: TranslationLanguageCode,
         target: TranslationLanguageCode
     ) async throws -> String {
-        let request = try Self.makeGTXRequest(text: text, source: source, target: target)
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw TranslationError.networkUnavailable(error.localizedDescription)
-        }
-
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            let body = String(decoding: data, as: UTF8.self)
-            if http.statusCode == 429 || TranslationError.looksLikeHTML(body) {
-                rateLimitedUntil = Date().addingTimeInterval(30)
-                throw TranslationError.rateLimited(provider: "Google Translate")
+        let chunks = Self.chunkText(text, maxChars: 2400)
+        return try await Self.withHardTimeout(seconds: 22) {
+            if chunks.count == 1 {
+                return try await self.translateGTXSingleChunk(chunks[0], source: source, target: target)
             }
-            throw TranslationError.httpError(http.statusCode, body)
+            var outputs = [String](repeating: "", count: chunks.count)
+            try await withThrowingTaskGroup(of: (Int, String).self) { group in
+                var nextIdx = 0
+                let maxConcurrency = min(2, chunks.count)
+                for _ in 0..<maxConcurrency {
+                    let idx = nextIdx
+                    let chunk = chunks[idx]
+                    nextIdx += 1
+                    group.addTask {
+                        let translated = try await self.translateGTXSingleChunk(chunk, source: source, target: target)
+                        return (idx, translated)
+                    }
+                }
+                for try await (idx, translated) in group {
+                    outputs[idx] = translated
+                    if nextIdx < chunks.count {
+                        let nIdx = nextIdx
+                        let nChunk = chunks[nIdx]
+                        nextIdx += 1
+                        group.addTask {
+                            let nTranslated = try await self.translateGTXSingleChunk(nChunk, source: source, target: target)
+                            return (nIdx, nTranslated)
+                        }
+                    }
+                }
+            }
+            return outputs.joined()
         }
-        let bodyPreview = String(decoding: data.prefix(256), as: UTF8.self)
-        if TranslationError.looksLikeHTML(bodyPreview) {
-            rateLimitedUntil = Date().addingTimeInterval(30)
+    }
+
+    private func translateGTXSingleChunk(
+        _ chunk: String,
+        source: TranslationLanguageCode,
+        target: TranslationLanguageCode
+    ) async throws -> String {
+        // Picktype 3-hop failover: googleapis-gtx -> clients5 chrome-ex -> googleapis-gtx retry
+        let endpoints: [(label: String, url: String, isClients5: Bool)] = [
+            ("googleapis-gtx", "https://translate.googleapis.com/translate_a/single", false),
+            ("clients5-chrome-ex", "https://clients5.google.com/translate_a/t", true),
+            ("googleapis-gtx-retry", "https://translate.googleapis.com/translate_a/single", false)
+        ]
+
+        var sawRateLimit = false
+        var lastError: TranslationError = .malformedResponse
+
+        for (attempt, endpoint) in endpoints.enumerated() {
+            if attempt == 1 {
+                try? await Task.sleep(for: .milliseconds(350))
+            } else if attempt >= 2 {
+                try? await Task.sleep(for: .milliseconds(800))
+            }
+
+            let request = try Self.makeGTXRequest(
+                text: chunk,
+                source: source,
+                target: target,
+                endpointURL: endpoint.url,
+                isClients5: endpoint.isClients5
+            )
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                lastError = .networkUnavailable(error.localizedDescription)
+                continue
+            }
+
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                let body = String(decoding: data, as: UTF8.self)
+                if http.statusCode == 429 || TranslationError.looksLikeHTML(body) {
+                    sawRateLimit = true
+                    lastError = .rateLimited(provider: "Google Translate")
+                } else {
+                    lastError = .httpError(http.statusCode, body)
+                }
+                continue
+            }
+
+            let bodyPreview = String(decoding: data.prefix(256), as: UTF8.self)
+            if TranslationError.looksLikeHTML(bodyPreview) {
+                sawRateLimit = true
+                lastError = .rateLimited(provider: "Google Translate")
+                continue
+            }
+
+            if endpoint.isClients5, let parsed = Self.parseClients5Response(data) {
+                return parsed
+            }
+            if !endpoint.isClients5, let parsed = try? Self.parseGTXResponse(data) {
+                return parsed
+            }
+            lastError = .malformedResponse
+        }
+
+        if sawRateLimit {
+            rateLimitedUntil = Date().addingTimeInterval(15)
             throw TranslationError.rateLimited(provider: "Google Translate")
         }
-        return try Self.parseGTXResponse(data)
+        throw lastError
     }
 
     private func translateOfficialV2(
@@ -795,18 +967,331 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
     }
 }
 
+// MARK: - Microsoft Free Translator via Bing Web Session (Zero API Key, Zero Bundled Models)
+
+public actor MicrosoftWebTranslator {
+    public struct BingSessionParams: Sendable, Equatable {
+        public let baseURL: URL
+        public let ig: String
+        public let iid: String
+        public let key: String
+        public let token: String
+        public let ttlSeconds: TimeInterval
+        public let cookieHeader: String
+
+        public init(
+            baseURL: URL,
+            ig: String,
+            iid: String,
+            key: String,
+            token: String,
+            ttlSeconds: TimeInterval,
+            cookieHeader: String
+        ) {
+            self.baseURL = baseURL
+            self.ig = ig
+            self.iid = iid
+            self.key = key
+            self.token = token
+            self.ttlSeconds = ttlSeconds
+            self.cookieHeader = cookieHeader
+        }
+    }
+
+    private static let igRegex = try? NSRegularExpression(pattern: #"IG:"([A-Za-z0-9]+)""#)
+    private static let iidRegex = try? NSRegularExpression(pattern: #"data-iid="([^"]+)""#)
+    private static let abuseRegex = try? NSRegularExpression(
+        pattern: #"var\s+params_AbusePreventionHelper\s*=\s*\[(\d+),"([^"]+)",(\d+)\]"#
+    )
+
+    private let session: URLSession
+    private var bingSession: (params: BingSessionParams, expiresAt: Date, requestCounter: Int)?
+    private var cache: [String: String] = [:]
+    private var cacheOrder: [String] = []
+    private let maxCacheEntries = 512
+
+    public init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.httpShouldSetCookies = false
+            config.httpCookieAcceptPolicy = .never
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.timeoutIntervalForRequest = 12
+            config.timeoutIntervalForResource = 20
+            self.session = URLSession(configuration: config)
+        }
+    }
+
+    public func clearCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+        bingSession = nil
+    }
+
+    public static func extractBingSessionParams(
+        html: String,
+        finalURL: URL,
+        cookieHeader: String
+    ) -> BingSessionParams? {
+        let ns = html as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        guard let igMatch = igRegex?.firstMatch(in: html, range: fullRange),
+              let abuseMatch = abuseRegex?.firstMatch(in: html, range: fullRange) else {
+            return nil
+        }
+        let ig = ns.substring(with: igMatch.range(at: 1))
+        let key = ns.substring(with: abuseMatch.range(at: 1))
+        let token = ns.substring(with: abuseMatch.range(at: 2))
+        let ttlMs = Double(ns.substring(with: abuseMatch.range(at: 3))) ?? 3_600_000
+        let iid: String = {
+            if let iidMatch = iidRegex?.firstMatch(in: html, range: fullRange) {
+                return ns.substring(with: iidMatch.range(at: 1))
+            }
+            return "translator.5024"
+        }()
+
+        var comps = URLComponents(url: finalURL, resolvingAgainstBaseURL: false)
+        comps?.path = ""
+        comps?.query = nil
+        comps?.fragment = nil
+        let baseURL = comps?.url ?? URL(string: "https://www.bing.com")!
+
+        return BingSessionParams(
+            baseURL: baseURL,
+            ig: ig,
+            iid: iid,
+            key: key,
+            token: token,
+            ttlSeconds: max(60, ttlMs / 1000.0),
+            cookieHeader: cookieHeader
+        )
+    }
+
+    public func translate(
+        _ text: String,
+        source: TranslationLanguageCode = .auto,
+        target: TranslationLanguageCode = .zhHans
+    ) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let key = "\(source.microsoftCode)|\(target.microsoftCode)|\(trimmed)"
+        if let hit = cache[key] {
+            return hit
+        }
+
+        let chunks = GoogleWebTranslator.chunkText(trimmed, maxChars: 1000)
+        let result = try await GoogleWebTranslator.withHardTimeout(seconds: 22) {
+            try await self.translateChunks(chunks, source: source, target: target)
+        }
+        insertCache(key: key, value: result)
+        return result
+    }
+
+    private func fetchSession(forceRefresh: Bool) async throws -> BingSessionParams {
+        if !forceRefresh, let cached = bingSession, Date() < cached.expiresAt {
+            return cached.params
+        }
+        guard let url = URL(string: "https://www.bing.com/translator") else {
+            throw TranslationError.invalidEndpoint("https://www.bing.com/translator")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 12
+        req.setValue(GoogleWebTranslator.browserUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            throw TranslationError.networkUnavailable(error.localizedDescription)
+        }
+
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 429 {
+                throw TranslationError.rateLimited(provider: "Microsoft Translate")
+            }
+            throw TranslationError.httpError(status, "Could not load Bing Translator session.")
+        }
+
+        let html = String(decoding: data, as: UTF8.self)
+        let finalURL = http.url ?? url
+        let headerFields = http.allHeaderFields.reduce(into: [String: String]()) { acc, pair in
+            if let k = pair.key as? String, let v = pair.value as? String {
+                acc[k] = v
+            }
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: finalURL)
+        let cookieHeader = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+
+        guard let params = Self.extractBingSessionParams(html: html, finalURL: finalURL, cookieHeader: cookieHeader) else {
+            throw TranslationError.malformedResponse
+        }
+
+        let ttl = max(60, min(params.ttlSeconds - 60, 1800))
+        bingSession = (params: params, expiresAt: Date().addingTimeInterval(ttl), requestCounter: 0)
+        return params
+    }
+
+    private func nextCounter() -> Int {
+        guard var current = bingSession else { return 1 }
+        current.requestCounter += 1
+        bingSession = current
+        return current.requestCounter
+    }
+
+    private func translateChunks(
+        _ chunks: [String],
+        source: TranslationLanguageCode,
+        target: TranslationLanguageCode
+    ) async throws -> String {
+        var results: [String] = []
+        results.reserveCapacity(chunks.count)
+        let fromCode = (source == .auto || source.microsoftCode.isEmpty) ? "auto-detect" : source.microsoftCode
+
+        for chunk in chunks {
+            var didRetrySession = false
+            while true {
+                let params = try await fetchSession(forceRefresh: didRetrySession)
+                let counter = nextCounter()
+                let urlStr = "\(params.baseURL.absoluteString)/ttranslatev3?isVertical=1&&IG=\(params.ig)&IID=\(params.iid).\(counter)"
+                guard let url = URL(string: urlStr) else {
+                    throw TranslationError.invalidEndpoint(urlStr)
+                }
+
+                let bodyPairs = [
+                    ("fromLang", fromCode),
+                    ("text", chunk),
+                    ("to", target.microsoftCode),
+                    ("token", params.token),
+                    ("key", params.key),
+                    ("tryFetchingGenderDebiasedTranslations", "true")
+                ]
+                let formBody = bodyPairs
+                    .map { "\($0.0)=\(GoogleWebTranslator.formURLEncode($0.1))" }
+                    .joined(separator: "&")
+
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 15
+                req.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                req.setValue(GoogleWebTranslator.browserUserAgent, forHTTPHeaderField: "User-Agent")
+                req.setValue("\(params.baseURL.absoluteString)/translator", forHTTPHeaderField: "Referer")
+                if !params.cookieHeader.isEmpty {
+                    req.setValue(params.cookieHeader, forHTTPHeaderField: "Cookie")
+                }
+                req.httpBody = Data(formBody.utf8)
+
+                let data: Data
+                let resp: URLResponse
+                do {
+                    (data, resp) = try await session.data(for: req)
+                } catch {
+                    throw TranslationError.networkUnavailable(error.localizedDescription)
+                }
+
+                let httpStatus = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (httpStatus == 401 || httpStatus == 403 || httpStatus == 205), !didRetrySession {
+                    didRetrySession = true
+                    bingSession = nil
+                    continue
+                }
+                if httpStatus == 429 {
+                    throw TranslationError.rateLimited(provider: "Microsoft Translate")
+                }
+                if !(200..<300).contains(httpStatus) {
+                    let body = String(decoding: data, as: UTF8.self)
+                    if TranslationError.looksLikeHTML(body) {
+                        throw TranslationError.rateLimited(provider: "Microsoft Translate")
+                    }
+                    throw TranslationError.httpError(httpStatus, body)
+                }
+
+                let preview = String(decoding: data.prefix(256), as: UTF8.self)
+                if TranslationError.looksLikeHTML(preview) {
+                    throw TranslationError.rateLimited(provider: "Microsoft Translate")
+                }
+
+                // Stale token returns a JSON object like {"statusCode": 205, ...}
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let code = obj["statusCode"] as? Int {
+                    if !didRetrySession && (code == 205 || code == 401 || code == 403) {
+                        didRetrySession = true
+                        bingSession = nil
+                        continue
+                    }
+                    if code == 429 {
+                        throw TranslationError.rateLimited(provider: "Microsoft Translate")
+                    }
+                    throw TranslationError.httpError(code, (obj["errorMessage"] as? String) ?? "Microsoft Translate returned statusCode \(code).")
+                }
+
+                guard let parsed = Self.parseResponse(data) else {
+                    throw TranslationError.malformedResponse
+                }
+                results.append(parsed)
+                break
+            }
+        }
+        return results.joined()
+    }
+
+    public static func parseResponse(_ data: Data) -> String? {
+        parseBatchResponse(data)?.first
+    }
+
+    public static func parseBatchResponse(_ data: Data) -> [String]? {
+        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return nil
+        }
+        var results: [String] = []
+        results.reserveCapacity(arr.count)
+        for item in arr {
+            guard let translations = item["translations"] as? [[String: Any]],
+                  let first = translations.first,
+                  let text = first["text"] as? String else {
+                return nil
+            }
+            results.append(text)
+        }
+        return results.isEmpty ? nil : results
+    }
+
+    private func insertCache(key: String, value: String) {
+        if cache[key] == nil {
+            cacheOrder.append(key)
+        }
+        cache[key] = value
+        if cacheOrder.count > maxCacheEntries {
+            let overflow = cacheOrder.count - maxCacheEntries
+            for oldKey in cacheOrder.prefix(overflow) {
+                cache.removeValue(forKey: oldKey)
+            }
+            cacheOrder.removeFirst(overflow)
+        }
+    }
+}
+
 // MARK: - Unified Online Translator Orchestrator
 
 public actor UnifiedOnlineTranslator {
     private var settings: TranslationSettings
     private let appleTranslator: AppleNativeTranslator
     private let googleTranslator: GoogleWebTranslator
+    private let microsoftTranslator: MicrosoftWebTranslator
     private let openAITranslator: OpenAICompatibleTranslator
 
     public init(settings: TranslationSettings, session: URLSession? = nil) {
         self.settings = settings
         self.appleTranslator = AppleNativeTranslator()
         self.googleTranslator = GoogleWebTranslator(apiKey: settings.googleAPIKey, session: session)
+        self.microsoftTranslator = MicrosoftWebTranslator(session: session)
         self.openAITranslator = OpenAICompatibleTranslator(settings: settings, session: session ?? .shared)
     }
 
@@ -818,6 +1303,10 @@ public actor UnifiedOnlineTranslator {
 
     public func invalidateAppleSessions() async {
         await appleTranslator.invalidateSessions()
+    }
+
+    public func clearOnlineCaches() async {
+        await microsoftTranslator.clearCache()
     }
 
     public func translate(
@@ -856,6 +1345,10 @@ public actor UnifiedOnlineTranslator {
         case .googleTranslate:
             let translated = try await googleTranslator.translate(text, source: src, target: dst, bypassCooldown: bypassCooldown)
             return OnlineTranslationResult(text: translated, engineUsed: .googleTranslate, elapsedMs: elapsed())
+
+        case .microsoftTranslate:
+            let translated = try await microsoftTranslator.translate(text, source: src, target: dst)
+            return OnlineTranslationResult(text: translated, engineUsed: .microsoftTranslate, elapsedMs: elapsed())
 
         case .customOpenAI:
             let translated = try await openAITranslator.translate(text, context: context)

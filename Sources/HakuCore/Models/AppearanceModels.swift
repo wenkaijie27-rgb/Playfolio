@@ -42,6 +42,54 @@ public enum AppAppearanceMode: String, CaseIterable, Codable, Hashable, Sendable
     }
 }
 
+public enum AppIconStyle: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
+    case system
+    case defaultLight = "default_light"
+    case dark
+    case clearLight = "clear_light"
+    case clearDark = "clear_dark"
+    case tintedLight = "tinted_light"
+    case tintedDark = "tinted_dark"
+
+    public var id: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .system: "sparkles.rectangle.stack"
+        case .defaultLight: "sun.max.fill"
+        case .dark: "moon.fill"
+        case .clearLight: "circle.dashed"
+        case .clearDark: "circle.dashed.inset.filled"
+        case .tintedLight: "paintpalette"
+        case .tintedDark: "paintpalette.fill"
+        }
+    }
+
+    public func localizedTitle(_ lang: AppLanguage) -> String {
+        switch self {
+        case .system: L10n.t("跟随系统", "System", lang)
+        case .defaultLight: L10n.t("浅色琥珀", "Light Amber", lang)
+        case .dark: L10n.t("深色琥珀", "Dark Amber", lang)
+        case .clearLight: L10n.t("透明浅色", "Clear Light", lang)
+        case .clearDark: L10n.t("透明深色", "Clear Dark", lang)
+        case .tintedLight: L10n.t("着色浅色", "Tinted Light", lang)
+        case .tintedDark: L10n.t("着色深色", "Tinted Dark", lang)
+        }
+    }
+
+    public var resourceImageName: String? {
+        switch self {
+        case .system: nil
+        case .defaultLight: "Playfolio-Default"
+        case .dark: "Playfolio-Dark"
+        case .clearLight: "Playfolio-ClearLight"
+        case .clearDark: "Playfolio-ClearDark"
+        case .tintedLight: "Playfolio-TintedLight"
+        case .tintedDark: "Playfolio-TintedDark"
+        }
+    }
+}
+
 public enum ButtonHoverStyle: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
     case appleTVParallax = "apple_tv"
     case glassHighlight = "glass_highlight"

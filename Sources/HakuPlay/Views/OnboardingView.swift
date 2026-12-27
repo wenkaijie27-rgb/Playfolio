@@ -137,7 +137,7 @@ struct OnboardingView: View {
     private var headerSection: some View {
         HStack(spacing: 14) {
             if vm.step == .welcome {
-                PlayfolioIcon(size: 64)
+                PlayfolioIcon(size: 64, style: appState.settings.appIconStyle)
             } else {
                 Image(systemName: vm.step.symbolName)
                     .font(.system(size: 22, weight: .bold))

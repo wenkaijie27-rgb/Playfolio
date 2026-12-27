@@ -3,6 +3,7 @@ import Foundation
 public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
     public var appLanguage: AppLanguage
     public var appAppearanceMode: AppAppearanceMode?
+    public var appIconStyle: AppIconStyle?
     public var buttonHoverStyle: ButtonHoverStyle?
     public var hasCompletedOnboarding: Bool
     public var keepResidentInMenuBar: Bool
@@ -49,6 +50,7 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
     public init(
         appLanguage: AppLanguage,
         appAppearanceMode: AppAppearanceMode = .system,
+        appIconStyle: AppIconStyle = .system,
         buttonHoverStyle: ButtonHoverStyle = .appleTVParallax,
         hasCompletedOnboarding: Bool,
         keepResidentInMenuBar: Bool,
@@ -90,6 +92,7 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
     ) {
         self.appLanguage = appLanguage
         self.appAppearanceMode = appAppearanceMode
+        self.appIconStyle = appIconStyle
         self.buttonHoverStyle = buttonHoverStyle
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.keepResidentInMenuBar = keepResidentInMenuBar
@@ -345,6 +348,7 @@ extension AppSettings {
         HakuPlaySettingsSnapshot(
             appLanguage: appLanguage,
             appAppearanceMode: appAppearanceMode,
+            appIconStyle: appIconStyle,
             buttonHoverStyle: buttonHoverStyle,
             hasCompletedOnboarding: hasCompletedOnboarding,
             keepResidentInMenuBar: keepResidentInMenuBar,
@@ -390,6 +394,9 @@ extension AppSettings {
         appLanguage = snapshot.appLanguage
         if let mode = snapshot.appAppearanceMode {
             appAppearanceMode = mode
+        }
+        if let iconStyle = snapshot.appIconStyle {
+            appIconStyle = iconStyle
         }
         if let hover = snapshot.buttonHoverStyle {
             buttonHoverStyle = hover

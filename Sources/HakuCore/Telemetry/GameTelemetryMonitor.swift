@@ -44,6 +44,7 @@ public final class GameTelemetryMonitor {
     private var previousCPUNsBySession: [UUID: [pid_t: UInt64]] = [:]
     private var previousSampleDateBySession: [UUID: Date] = [:]
     private var lastEnvScanDateBySession: [UUID: Date] = [:]
+    private var firstSeenDateBySession: [UUID: Date] = [:]
     private var cachedSeedPIDsBySession: [UUID: Set<pid_t>] = [:]
     private var pollingTask: Task<Void, Never>?
 
@@ -62,7 +63,12 @@ public final class GameTelemetryMonitor {
         previousCPUNsBySession = previousCPUNsBySession.filter { activeIDs.contains($0.key) }
         previousSampleDateBySession = previousSampleDateBySession.filter { activeIDs.contains($0.key) }
         lastEnvScanDateBySession = lastEnvScanDateBySession.filter { activeIDs.contains($0.key) }
+        firstSeenDateBySession = firstSeenDateBySession.filter { activeIDs.contains($0.key) }
         cachedSeedPIDsBySession = cachedSeedPIDsBySession.filter { activeIDs.contains($0.key) }
+        let now = Date()
+        for s in sessions where firstSeenDateBySession[s.id] == nil {
+            firstSeenDateBySession[s.id] = now
+        }
 
         if sessions.isEmpty {
             pollingTask?.cancel()
@@ -140,6 +146,7 @@ public final class GameTelemetryMonitor {
         let prevCPUSnapshot = previousCPUNsBySession
         let prevDateSnapshot = previousSampleDateBySession
         let lastEnvScanSnapshot = lastEnvScanDateBySession
+        let firstSeenSnapshot = firstSeenDateBySession
         let cachedSeedsSnapshot = cachedSeedPIDsBySession
         let now = Date()
 
@@ -149,6 +156,7 @@ public final class GameTelemetryMonitor {
                 previousCPUNsBySession: prevCPUSnapshot,
                 previousSampleDateBySession: prevDateSnapshot,
                 lastEnvScanDateBySession: lastEnvScanSnapshot,
+                firstSeenDateBySession: firstSeenSnapshot,
                 cachedSeedPIDsBySession: cachedSeedsSnapshot,
                 now: now
             )
@@ -166,6 +174,7 @@ public final class GameTelemetryMonitor {
             previousCPUNsBySession: previousCPUNsBySession,
             previousSampleDateBySession: previousSampleDateBySession,
             lastEnvScanDateBySession: lastEnvScanDateBySession,
+            firstSeenDateBySession: firstSeenDateBySession,
             cachedSeedPIDsBySession: cachedSeedPIDsBySession,
             now: now
         )
@@ -177,6 +186,7 @@ public final class GameTelemetryMonitor {
         previousCPUNsBySession: [UUID: [pid_t: UInt64]],
         previousSampleDateBySession: [UUID: Date],
         lastEnvScanDateBySession: [UUID: Date],
+        firstSeenDateBySession: [UUID: Date],
         cachedSeedPIDsBySession: [UUID: Set<pid_t>],
         now: Date
     ) -> (samples: [RawSessionSample], gpu: (utilizationPercent: Double?, memoryBytes: UInt64?)) {
@@ -206,9 +216,13 @@ public final class GameTelemetryMonitor {
                 needsEnvScan = false
             } else {
                 let lastScan = lastEnvScanDateBySession[session.id]
+                let firstSeen = firstSeenDateBySession[session.id] ?? now
+                let elapsedSinceStart = now.timeIntervalSince(firstSeen)
                 let stale = lastScan.map { now.timeIntervalSince($0) >= 5.0 } ?? true
                 let noAlivePID = !rootAlive && seedPIDs.isEmpty
-                needsEnvScan = noAlivePID || (session.backend == .microWine && stale) || lastScan == nil
+                // Once companion SHM or seed PID is alive, stop repeating costly full-system sysctl scans.
+                let stillWarmingUpMicroWine = (session.backend == .microWine && seedPIDs.isEmpty && elapsedSinceStart < 15.0 && stale)
+                needsEnvScan = noAlivePID || lastScan == nil || stillWarmingUpMicroWine
             }
 
             var didScanEnv = false

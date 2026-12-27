@@ -9,7 +9,7 @@
 
 <radialGradient id="knob" cx=".34" cy=".23" r=".75"><stop stop-color="#fff8bc"/><stop offset=".3" stop-color="#ffc347"/><stop offset=".75" stop-color="#c97008"/><stop offset="1" stop-color="#843906"/></radialGradient>
 <radialGradient id="base"><stop stop-color="#742155"/><stop offset="1" stop-color="#361336"/></radialGradient>
-<clipPath id="label"><path d="M442.703 322.512 852.446 365.578Q888.597 369.377 884.797 405.528L848.003 755.6Q844.204 791.751 808.053 787.951L398.31 744.885Q362.159 741.086 365.959 704.935L402.753 354.863Q406.552 318.712 442.703 322.512Z"/></clipPath>
+<clipPath id="label"><path d="M442.70300000000003 322.512 852.446 365.578Q888.597 369.377 884.797 405.528L848.003 755.5999999999999Q844.204 791.751 808.053 787.951L398.31000000000006 744.885Q362.15900000000005 741.086 365.95900000000006 704.935L402.75300000000004 354.863Q406.5520000000001 318.712 442.70300000000003 322.512Z"/></clipPath>
 <linearGradient id="jamb" x2="1" y2="0"><stop offset="0.0" stop-color="#b76b39" stop-opacity="1"/><stop offset="0.5" stop-color="#f6b268" stop-opacity="1"/><stop offset="1.0" stop-color="#ffd897" stop-opacity="1"/></linearGradient>
 <linearGradient id="trim" x2="0" y2="1"><stop offset="0.0" stop-color="#fff9df" stop-opacity="1"/><stop offset="0.5" stop-color="#ffe1af" stop-opacity="1"/><stop offset="1.0" stop-color="#ffd295" stop-opacity="1"/></linearGradient>
 <linearGradient id="frameTop" x2="0" y2="1"><stop offset="0.0" stop-color="#c66c37" stop-opacity="1"/><stop offset="0.5" stop-color="#f09a4f" stop-opacity="1"/><stop offset="1.0" stop-color="#ffc072" stop-opacity="1"/></linearGradient>
@@ -23,7 +23,7 @@
 <filter id="soft" x="-60%" y="-100%" width="220%" height="300%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5"/></filter>
 <filter id="near" x="-60%" y="-100%" width="220%" height="300%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2.3"/></filter>
 </defs>
-<g clip-path="url(#label)"><g id="Portal" transform="translate(630.5 506.5) rotate(6) translate(-243 -164)">
+<g clip-path="url(#label)"><g id="Portal" transform="translate(630.5 506.5) rotate(6) scale(1) translate(-243 -164)">
 <g id="Sunset"><rect width="486" height="426" fill="url(#base)"/>
 <path fill="url(#sky)" d="M131 47H420V257H131Z"/>
 <circle cx="286" cy="209" r="62" fill="url(#sun)"/>

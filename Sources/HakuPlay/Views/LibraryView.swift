@@ -132,7 +132,7 @@ private struct EmptyLibraryDropView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                PlayfolioIcon(size: 112)
+                PlayfolioIcon(size: 112, style: appState.settings.appIconStyle)
 
                 VStack(spacing: 6) {
                     Text(appState.t("将游戏拖到这里，开始收藏", "Drop a game here to start your collection"))
@@ -439,6 +439,8 @@ private struct GameCardView: View {
     }
 }
 
+import ImageIO
+
 @MainActor
 private final class GameIconCache {
     static let shared = GameIconCache()
@@ -449,30 +451,83 @@ private final class GameIconCache {
         c.totalCostLimit = 32 * 1024 * 1024
         return c
     }()
+    private var inflight: [String: Task<NSImage?, Never>] = [:]
 
-    func image(for url: URL) -> NSImage? {
-        let key = url.path as NSString
-        if let hit = cache.object(forKey: key) {
+    func cachedImage(for url: URL) -> NSImage? {
+        cache.object(forKey: url.path as NSString)
+    }
+
+    func loadImageAsync(for url: URL) async -> NSImage? {
+        let key = url.path
+        if let hit = cache.object(forKey: key as NSString) {
             return hit
         }
-        guard let loaded = NSImage(contentsOf: url) else { return nil }
-        let targetSize = NSSize(width: 100, height: 100)
-        let resized = NSImage(size: targetSize, flipped: false) { rect in
-            loaded.draw(in: rect)
-            return true
+        if let existing = inflight[key] {
+            return await existing.value
         }
-        let cost = 100 * 100 * 4
-        cache.setObject(resized, forKey: key, cost: cost)
-        return resized
+        let task = Task.detached(priority: .utility) { () -> NSImage? in
+            Self.decodeThumbnail(at: url, maxPixelSize: 120)
+        }
+        inflight[key] = task
+        let result = await task.value
+        inflight.removeValue(forKey: key)
+        if let result {
+            cache.setObject(result, forKey: key as NSString, cost: 120 * 120 * 4)
+        }
+        return result
+    }
+
+    nonisolated private static func decodeThumbnail(at url: URL, maxPixelSize: Int) -> NSImage? {
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOpts as CFDictionary) else {
+            return nil
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    }
+}
+
+@MainActor
+private final class GameIconThumbnailLoader: ObservableObject {
+    @Published var image: NSImage?
+    private var loadedPath: String?
+
+    func load(url: URL?) {
+        let path = url?.path
+        guard path != loadedPath else { return }
+        loadedPath = path
+        guard let url else {
+            image = nil
+            return
+        }
+        if let cached = GameIconCache.shared.cachedImage(for: url) {
+            image = cached
+            return
+        }
+        image = nil
+        Task { [weak self] in
+            let loaded = await GameIconCache.shared.loadImageAsync(for: url)
+            guard let self, self.loadedPath == path else { return }
+            self.image = loaded
+        }
     }
 }
 
 private struct GameIconThumbnail: View {
     let game: GameEntry
+    @StateObject private var loader = GameIconThumbnailLoader()
 
     var body: some View {
         Group {
-            if let iconURL = game.iconURL, let nsImage = GameIconCache.shared.image(for: iconURL) {
+            if let nsImage = loader.image ?? game.iconURL.flatMap({ GameIconCache.shared.cachedImage(for: $0) }) {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFill()
@@ -485,6 +540,8 @@ private struct GameIconThumbnail: View {
                 }
             }
         }
+        .onAppear { loader.load(url: game.iconURL) }
+        .onChange(of: game.iconURL) { _, next in loader.load(url: next) }
         .frame(width: 50, height: 50)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
