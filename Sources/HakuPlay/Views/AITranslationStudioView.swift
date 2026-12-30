@@ -59,9 +59,20 @@ private final class StudioCommunityFeedViewModel: ObservableObject {
     @Published var overwriteExistingRecipeOverrides = false
 }
 
+@MainActor
+private final class StudioGlossaryViewModel: ObservableObject {
+    @Published var selectedGameID: UUID? = nil
+    @Published var entries: [GameGlossaryEntry] = []
+    @Published var newSource = ""
+    @Published var newTarget = ""
+    @Published var newNote = ""
+    @Published var notice = ""
+}
+
 struct AITranslationStudioView: View {
     @Environment(AppState.self) private var appState
     @StateObject private var feedModel = StudioCommunityFeedViewModel()
+    @StateObject private var glossaryModel = StudioGlossaryViewModel()
     @StateObject private var locModel = NativeLocalizationViewModel()
 
     private var lang: AppLanguage { appState.settings.appLanguage }
@@ -245,8 +256,145 @@ struct AITranslationStudioView: View {
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             )
 
+            // Per-Game Glossary Card (shared between Live Translator 2.0 & Native Localization)
+            perGameGlossarySection
+
             // BYOS Community Feeds Card (prose tucked into InfoHintButton)
             communityFeedsSection
+        }
+    }
+
+    // MARK: - Per-Game Glossary
+
+    private var perGameGlossarySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Label(t("每游戏专有名词词典", "Per-Game Proper-Noun Glossary"), systemImage: "text.book.closed.fill")
+                    .font(.headline)
+                InfoHintButton(
+                    title: t("术语保护说明", "Glossary Protection"),
+                    message: t(
+                        "Apple / Google / Microsoft 引擎会在翻译前自动以占位符保护人名与术语、翻后精准还原；自定义 LLM 接口则直接注入 System Prompt。单游戏词条会覆盖全局词条。",
+                        "Traditional engines protect terms via opaque placeholders during translation; custom LLM endpoints inject the glossary directly into the system prompt."
+                    )
+                )
+                Spacer()
+                Picker("", selection: $glossaryModel.selectedGameID) {
+                    Text(t("全局默认", "Global Default")).tag(UUID?.none)
+                    ForEach(appState.games) { game in
+                        Text(game.displayTitle).tag(UUID?.some(game.id))
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 200)
+                .onChange(of: glossaryModel.selectedGameID) { _, newID in
+                    Task {
+                        glossaryModel.entries = await appState.glossaryStore.entries(for: newID)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField(t("原文（如 アリス）", "Source term..."), text: $glossaryModel.newSource)
+                    .textFieldStyle(.roundedBorder)
+                Image(systemName: "arrow.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                TextField(t("译文（如 爱丽丝）", "Target term..."), text: $glossaryModel.newTarget)
+                    .textFieldStyle(.roundedBorder)
+                TextField(t("备注（可选）", "Note"), text: $glossaryModel.newNote)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 120)
+                Button(t("添加", "Add")) {
+                    let src = glossaryModel.newSource
+                    let dst = glossaryModel.newTarget
+                    let note = glossaryModel.newNote
+                    let gid = glossaryModel.selectedGameID
+                    Task {
+                        glossaryModel.entries = await appState.glossaryStore.upsertEntry(source: src, target: dst, note: note, for: gid)
+                        glossaryModel.newSource = ""
+                        glossaryModel.newTarget = ""
+                        glossaryModel.newNote = ""
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(glossaryModel.newSource.trimmingCharacters(in: .whitespaces).isEmpty || glossaryModel.newTarget.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            if !glossaryModel.notice.isEmpty {
+                Text(glossaryModel.notice)
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+
+            if glossaryModel.entries.isEmpty {
+                Text(t("尚未添加术语词条（可与下方或原生汉化工坊同步使用）。", "No glossary terms yet."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 5) {
+                    ForEach(glossaryModel.entries) { entry in
+                        HStack(spacing: 8) {
+                            Toggle("", isOn: Binding(
+                                get: { entry.isEnabled },
+                                set: { next in
+                                    if let idx = glossaryModel.entries.firstIndex(where: { $0.id == entry.id }) {
+                                        glossaryModel.entries[idx].isEnabled = next
+                                        let snapshot = glossaryModel.entries
+                                        let gid = glossaryModel.selectedGameID
+                                        Task { await appState.glossaryStore.saveEntries(snapshot, for: gid) }
+                                    }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+
+                            Text(entry.source)
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.tertiary)
+                            Text(entry.target)
+                                .font(.caption)
+                                .foregroundStyle(Color.accentColor)
+                            if !entry.note.isEmpty {
+                                Text(entry.note)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                glossaryModel.entries.removeAll { $0.id == entry.id }
+                                let snapshot = glossaryModel.entries
+                                let gid = glossaryModel.selectedGameID
+                                Task { await appState.glossaryStore.saveEntries(snapshot, for: gid) }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(t("删除术语", "Delete term"))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .onAppear {
+            Task {
+                glossaryModel.entries = await appState.glossaryStore.entries(for: glossaryModel.selectedGameID)
+            }
         }
     }
 

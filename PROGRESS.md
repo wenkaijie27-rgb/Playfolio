@@ -174,3 +174,13 @@
 - [x] **云端 `Assets.car` 与双架构规范包收口（2026-12-30 09:36 PST）**：`fddd708` 已推送并触发 GitHub Actions `compile-icon.yml`（Run `52802959300`，23s 成功）；新 `Resources/Assets.car`（`SHA-256: ca988d5f...`, 含 `CoralDark`/`HoneyDark`/`VanillaDark`/`VanillaDetailDark` + `NSAppearanceNameAqua`/`DarkAqua`/`ISAppearanceTintable`）已提交推送；`./scripts/audit-ui-hig.sh` 10/10 PASS，**30 套件 / 193 项单测全过（`1.743s`）**；确认无运行中进程后重编校验双规范包 `dist/Playfolio.app`（`arm64`）与 `dist/Playfolio Lite.app`（`x86_64`）。
 - [x] **验证与打包（前期本地记录）**：`./scripts/audit-ui-hig.sh` 10/10 PASS；`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` **30 套件 / 193 项单测全过（`1.731s`）**。
 
+---
+
+## Stage 2 (2026-12-30 PST) — Playfolio Live Translator 2.0（LunaTranslator 精华整合，`0.9.8 build 42`）
+- [x] **免 OCR 引擎直出与剪贴板模式**：`NodeShimScript.swift` + `WebGameWindowController.swift` 接入 `hakuDialogue`（RPG Maker MV/MZ `$gameMessage.add` + `speakerName` + TyranoScript）；`RGSSDialogueHookGenerator.swift`（纯 Ruby 无 `require 'json'` 依赖）+ `RuntimeLauncher.swift` + `LiveDialogueFileTailer` 接入 `mkxp-z`；新增 `ClipboardTextMonitor.swift`（350ms 轻量轮询、自复制防循环、切出/隐藏即停）。
+- [x] **文本预处理、编辑距离防抖与打字机保护**：新增 `LiveTextProcessor.swift`（注音花括号/《注音》、引擎控制符、软换行合并、全角 ASCII 正规化、可选重复字符去重、自定义正则规则、Wagner-Fischer 相似度与打字机增量检测）。
+- [x] **每游戏术语表、持久化缓存、LLM 上下文与双引擎对照**：新增 `TranslationMemoryAndGlossary.swift`（`GameGlossaryStore` 单游戏覆盖全局、`GlossaryProtection` 占位符保护、`PersistentTranslationCache` 4000 条 LRU、`DialogueContextBuffer` 滑动窗口）；`TranslationProvider.swift` 整合主副双引擎对照并向后兼容旧设置 JSON；`AITranslationStudioView.swift` 新增每游戏术语管理卡片。
+- [x] **对白历史抽屉、鼠标穿透与零模型查词/注音/TTS**：新增 `NativeLanguageTools.swift`（`CFStringTokenizer` 日语分词假名、`DCSCopyTextDefinition` 系统词典、`AVSpeechSynthesizer` 朗读）；`OCROverlayWindowController.swift` 升级原生 `.segmented` 三模切换、可搜对白历史（200 条）、鼠标穿透（顶栏 44pt 自动恢复交互）、点词查词卡片与原生 `Picker(.inline)`/`Toggle` 菜单。
+- [x] **验证**：`./scripts/audit-ui-hig.sh` 10/10 PASS（已扩展检查浮窗菜单零手拼勾号）；`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` **31 套件 / 201 项单测全过（`1.546s`）**；新增 [Stage18LunaTranslatorIntegrationTests.swift](Tests/HakuCoreTests/Stage18LunaTranslatorIntegrationTests.swift) 覆盖全部核心模块与真实 `/usr/bin/ruby` 钩子输出。
+
+

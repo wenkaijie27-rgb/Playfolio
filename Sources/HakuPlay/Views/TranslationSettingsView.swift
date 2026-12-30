@@ -341,7 +341,158 @@ struct TranslationSettingsView: View {
                 }
             }
 
-            // Section 2: Collapsible Custom OpenAI-Compatible API
+            // Section 2: Text Processing, Persistent Cache, Context & Dual-Engine Comparison (Stage 2)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Label(appState.t("文本预处理、记忆与双引擎对照", "Text Processing, Memory & Comparison"), systemImage: "text.badge.checkmark")
+                        .font(.headline)
+                    InfoHintButton(
+                        title: appState.t("视觉小说与 RPG 优化说明", "VN & RPG Optimizations"),
+                        message: appState.t(
+                            "自动去除注音花括号（如 {漢字/かんじ}）与引擎控制符、合并软换行，并使用编辑距离防止打字机逐字显示重复请求；持久化缓存可实现读档回看 0ms 秒出。",
+                            "Strips ruby brackets and engine tags, merges soft breaks, uses Levenshtein dedup to avoid mid-typewriter thrash, and caches lines persistently for instant replay."
+                        )
+                    )
+                }
+
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                    GridRow {
+                        Toggle(appState.t("去除注音花括号 /《注音》", "Strip ruby brackets"), isOn: $state.translationSettings.textProcessing.stripRubyBrackets)
+                            .toggleStyle(.switch).controlSize(.mini)
+                        Toggle(appState.t("去除引擎控制符 (\\C[n]、[r])", "Strip engine control codes"), isOn: $state.translationSettings.textProcessing.stripEngineControlCodes)
+                            .toggleStyle(.switch).controlSize(.mini)
+                    }
+                    GridRow {
+                        Toggle(appState.t("合并对话软换行", "Merge soft line breaks"), isOn: $state.translationSettings.textProcessing.mergeSoftLineBreaks)
+                            .toggleStyle(.switch).controlSize(.mini)
+                        Toggle(appState.t("全角字母数字正规化", "Normalize full-width ASCII"), isOn: $state.translationSettings.textProcessing.normalizeUnicodeWidth)
+                            .toggleStyle(.switch).controlSize(.mini)
+                    }
+                    GridRow {
+                        Toggle(appState.t("去重重复字符 (AAA->A)", "Deduplicate repeated chars"), isOn: $state.translationSettings.textProcessing.deduplicateRepeatedChars)
+                            .toggleStyle(.switch).controlSize(.mini)
+                        Toggle(appState.t("持久化翻译缓存", "Persistent cache"), isOn: $state.translationSettings.enablePersistentCache)
+                            .toggleStyle(.switch).controlSize(.mini)
+                    }
+                }
+                .font(.caption)
+
+                Divider().opacity(0.35)
+
+                HStack(spacing: 12) {
+                    Text(appState.t("副引擎对照（可选）", "Comparison Engine"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: Binding<OnlineTranslationEngine?>(
+                        get: { appState.translationSettings.secondaryComparisonEngine },
+                        set: { appState.translationSettings.secondaryComparisonEngine = $0 }
+                    )) {
+                        Text(appState.t("关闭", "Off")).tag(OnlineTranslationEngine?.none)
+                        ForEach(OnlineTranslationEngine.allCases) { eng in
+                            Text(eng.localizedShortBadge(lang)).tag(OnlineTranslationEngine?.some(eng))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+
+                    Spacer()
+
+                    Text(appState.t("LLM 上下文句数", "LLM Context"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Stepper(
+                        "\(appState.translationSettings.llmContextWindowSize)",
+                        value: $state.translationSettings.llmContextWindowSize,
+                        in: 0...12
+                    )
+                    .font(.caption.monospacedDigit())
+                    .fixedSize()
+                }
+                .id("section-translation-memory")
+
+                HStack(spacing: 10) {
+                    Text(appState.t("OCR 相似度去重阈值", "OCR Dedup Similarity"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $state.translationSettings.ocrSimilarityThreshold, in: 0.60...0.98)
+                        .frame(maxWidth: 160)
+                    Text("\(Int((appState.translationSettings.ocrSimilarityThreshold * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(appState.t("缓存 \(appState.translationCacheCount) 条", "\(appState.translationCacheCount) cached"))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    Button(appState.t("清空缓存", "Clear Cache")) {
+                        Task { await appState.clearTranslationCache() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+            .onAppear {
+                Task { await appState.refreshTranslationCacheCount() }
+            }
+
+            // Section 3: Zero-Model Language Learning & System TTS
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Label(appState.t("查词注音与系统朗读（零模型）", "Word Lookup, Furigana & TTS (Zero Models)"), systemImage: "character.book.closed")
+                        .font(.headline)
+                    InfoHintButton(
+                        title: appState.t("系统框架复用说明", "Built-in macOS Frameworks"),
+                        message: appState.t(
+                            "直接调用 macOS 内置 CFStringTokenizer（日语分词与假名）、系统词典与 AVSpeechSynthesizer 朗读，零额外模型下载、0 MB 体积增量。",
+                            "Uses macOS CFStringTokenizer (Japanese furigana), Dictionary Services, and AVSpeechSynthesizer directly with 0 MB local model footprint."
+                        )
+                    )
+                }
+
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                    GridRow {
+                        Toggle(appState.t("启用浮窗点词查词", "Interactive word lookup"), isOn: $state.translationSettings.enableInteractiveWordLookup)
+                            .toggleStyle(.switch).controlSize(.mini)
+                        Toggle(appState.t("日语汉字上方显示假名注音", "Show Japanese furigana"), isOn: $state.translationSettings.enableJapaneseFurigana)
+                            .toggleStyle(.switch).controlSize(.mini)
+                    }
+                    GridRow {
+                        Toggle(appState.t("自动朗读新台词 (TTS)", "Auto-speak lines (TTS)"), isOn: $state.translationSettings.enableSystemTTS)
+                            .toggleStyle(.switch).controlSize(.mini)
+                        Toggle(appState.t("自动朗读原文（关=朗读译文）", "Speak original (off = translation)"), isOn: $state.translationSettings.ttsSpeakOriginal)
+                            .toggleStyle(.switch).controlSize(.mini)
+                    }
+                }
+                .font(.caption)
+
+                HStack(spacing: 10) {
+                    Text(appState.t("朗读语速", "Speech Rate"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $state.translationSettings.ttsSpeechRate, in: 0.30...0.68)
+                        .frame(maxWidth: 180)
+                    Text(String(format: "%.2f", appState.translationSettings.ttsSpeechRate))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+            .id("section-language-tools")
+
+            // Section 4: Collapsible Custom OpenAI-Compatible API
             VStack(alignment: .leading, spacing: 8) {
                 DisclosureGroup(
                     isExpanded: Binding(

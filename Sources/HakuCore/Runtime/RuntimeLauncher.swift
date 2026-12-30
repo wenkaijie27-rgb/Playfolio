@@ -8,6 +8,7 @@ public struct LaunchPlan: Sendable, Hashable {
     public let environment: [String: String]
     public let usesEmbeddedWebRuntime: Bool
     public let generatedConfigURL: URL?
+    public let liveDialogueLogURL: URL?
     public let notes: [String]
 
     public init(
@@ -18,6 +19,7 @@ public struct LaunchPlan: Sendable, Hashable {
         environment: [String: String] = [:],
         usesEmbeddedWebRuntime: Bool = false,
         generatedConfigURL: URL? = nil,
+        liveDialogueLogURL: URL? = nil,
         notes: [String] = []
     ) {
         self.backend = backend
@@ -27,6 +29,7 @@ public struct LaunchPlan: Sendable, Hashable {
         self.environment = environment
         self.usesEmbeddedWebRuntime = usesEmbeddedWebRuntime
         self.generatedConfigURL = generatedConfigURL
+        self.liveDialogueLogURL = liveDialogueLogURL
         self.notes = notes
     }
 }
@@ -528,6 +531,12 @@ public struct RuntimeLauncher: Sendable {
                     mountedRBCount += 1
                 }
             }
+            var dialogueLogURL: URL?
+            if let hook = try? RGSSDialogueHookGenerator.writeScript(to: configDirectoryURL, fm: fm) {
+                preloadScripts.append(hook.scriptURL.path)
+                env[RGSSDialogueHookGenerator.logPathEnvKey] = hook.logURL.path
+                dialogueLogURL = hook.logURL
+            }
             if !preloadScripts.isEmpty {
                 configObj["preloadScript"] = preloadScripts
             }
@@ -560,6 +569,7 @@ public struct RuntimeLauncher: Sendable {
                 workingDirectoryURL: proxyDir,
                 environment: env,
                 generatedConfigURL: isolated.activeConfigURL,
+                liveDialogueLogURL: dialogueLogURL,
                 notes: mkxpNotes
             )
 

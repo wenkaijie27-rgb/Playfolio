@@ -40,6 +40,8 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
     // Translation & OCR
     case onlineTranslationEngine
     case liveTranslationFallback
+    case textProcessingAndMemory
+    case languageLearningAndTTS
     case translationPageJump
     // Advanced & Developer Tools
     case showAdvancedDeveloperTools
@@ -78,6 +80,8 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
         case .easyRPGPauseOnFocusLost, .easyRPGVSync: "engine-easyRPG"
         case .mkxpZSmoothScaling, .mkxpZVSync, .mkxpZFixedAspectRatio: "engine-mkxpZ"
         case .onlineTranslationEngine, .liveTranslationFallback, .translationPageJump: "section-translation"
+        case .textProcessingAndMemory: "section-translation-memory"
+        case .languageLearningAndTTS: "section-language-tools"
         case .showAdvancedDeveloperTools: "section-advanced-toggle"
         case .webMissingImageGuard, .webAudioSiblingFallback: "engine-wkWebView"
         case .easyRPGDisableAudio: "engine-easyRPG"
@@ -409,9 +413,27 @@ public enum SettingsSearchCatalog {
             id: .onlineTranslationEngine,
             categoryZh: "在线翻译", categoryEn: "Online Translation",
             titleZh: "在线实时翻译引擎", titleEn: "Online Live Translation Engine",
-            subtitleZh: "Apple 原生翻译（系统语言包）/ Google 在线（0 MB）/ 自定义接口",
-            subtitleEn: "Apple Native (system packs) / Google Online (0 MB) / Custom API",
-            keywords: ["apple", "google", "translation", "ocr", "online", "live", "翻译", "在线翻译", "实时翻译", "谷歌翻译", "苹果翻译"],
+            subtitleZh: "Apple 原生翻译 / Google / Microsoft / 自定义接口",
+            subtitleEn: "Apple Native / Google / Microsoft / Custom API",
+            keywords: ["apple", "google", "microsoft", "bing", "translation", "ocr", "online", "live", "翻译", "在线翻译", "实时翻译", "谷歌翻译", "苹果翻译", "微软翻译"],
+            isAdvanced: false, targetSection: "translationOCR"
+        ),
+        SettingsSearchDescriptor(
+            id: .textProcessingAndMemory,
+            categoryZh: "在线翻译", categoryEn: "Online Translation",
+            titleZh: "文本预处理、持久化缓存与双引擎对照", titleEn: "Text Processing, Cache & Comparison",
+            subtitleZh: "去除注音与控制符、OCR 编辑距离去重、LLM 上下文记忆与双引擎对比",
+            subtitleEn: "Strip ruby/tags, OCR similarity dedup, LLM context window & dual-engine comparison",
+            keywords: ["cache", "glossary", "context", "ruby", "dedup", "comparison", "clipboard", "hook", "缓存", "术语表", "上下文", "注音", "去重", "对照", "剪贴板", "直出", "预处理"],
+            isAdvanced: false, targetSection: "translationOCR"
+        ),
+        SettingsSearchDescriptor(
+            id: .languageLearningAndTTS,
+            categoryZh: "在线翻译", categoryEn: "Online Translation",
+            titleZh: "点词查词、假名注音与系统朗读 (TTS)", titleEn: "Word Lookup, Furigana & System TTS",
+            subtitleZh: "复用 macOS 内置分词、系统词典与语音合成（零模型）",
+            subtitleEn: "Uses built-in macOS tokenizer, Dictionary, and AVSpeechSynthesizer",
+            keywords: ["tts", "speech", "voice", "furigana", "dictionary", "lookup", "朗读", "语音", "查词", "假名", "注音", "词典"],
             isAdvanced: false, targetSection: "translationOCR"
         ),
         SettingsSearchDescriptor(

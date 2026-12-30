@@ -168,19 +168,28 @@ public struct OnlineTranslationResult: Sendable, Equatable {
     public let elapsedMs: Int
     public let usedGoogleFallback: Bool
     public let needsApplePack: Bool
+    public let secondaryText: String?
+    public let secondaryEngineUsed: OnlineTranslationEngine?
+    public let fromCache: Bool
 
     public init(
         text: String,
         engineUsed: OnlineTranslationEngine,
         elapsedMs: Int,
         usedGoogleFallback: Bool = false,
-        needsApplePack: Bool = false
+        needsApplePack: Bool = false,
+        secondaryText: String? = nil,
+        secondaryEngineUsed: OnlineTranslationEngine? = nil,
+        fromCache: Bool = false
     ) {
         self.text = text
         self.engineUsed = engineUsed
         self.elapsedMs = elapsedMs
         self.usedGoogleFallback = usedGoogleFallback
         self.needsApplePack = needsApplePack
+        self.secondaryText = secondaryText
+        self.secondaryEngineUsed = secondaryEngineUsed
+        self.fromCache = fromCache
     }
 }
 
@@ -197,6 +206,18 @@ public struct TranslationSettings: Codable, Sendable, Hashable {
     public var enableLiveOCRTranslation: Bool
     public var googleAPIKey: String
     public var settingsSchemaVersion: Int
+    // Stage 2: LunaTranslator-inspired live translation enhancements (zero bundled models)
+    public var textProcessing: TextProcessingOptions
+    public var enablePersistentCache: Bool
+    public var llmContextWindowSize: Int
+    public var secondaryComparisonEngine: OnlineTranslationEngine?
+    public var enableSystemTTS: Bool
+    public var ttsSpeakOriginal: Bool
+    public var ttsSpeechRate: Double
+    public var enableInteractiveWordLookup: Bool
+    public var enableJapaneseFurigana: Bool
+    public var ocrSimilarityThreshold: Double
+    public var defaultInputSourceMode: LiveInputSourceMode
 
     public init(
         endpointURL: String = "http://127.0.0.1:11434/v1/chat/completions",
@@ -210,7 +231,18 @@ public struct TranslationSettings: Codable, Sendable, Hashable {
         autoFallbackToGoogleIfAppleUnavailable: Bool = false,
         enableLiveOCRTranslation: Bool = true,
         googleAPIKey: String = "",
-        settingsSchemaVersion: Int = 2
+        settingsSchemaVersion: Int = 2,
+        textProcessing: TextProcessingOptions = TextProcessingOptions(),
+        enablePersistentCache: Bool = true,
+        llmContextWindowSize: Int = 6,
+        secondaryComparisonEngine: OnlineTranslationEngine? = nil,
+        enableSystemTTS: Bool = false,
+        ttsSpeakOriginal: Bool = false,
+        ttsSpeechRate: Double = 0.52,
+        enableInteractiveWordLookup: Bool = true,
+        enableJapaneseFurigana: Bool = true,
+        ocrSimilarityThreshold: Double = 0.88,
+        defaultInputSourceMode: LiveInputSourceMode = .windowOCR
     ) {
         self.endpointURL = endpointURL
         self.apiKey = apiKey
@@ -224,6 +256,17 @@ public struct TranslationSettings: Codable, Sendable, Hashable {
         self.enableLiveOCRTranslation = enableLiveOCRTranslation
         self.googleAPIKey = googleAPIKey
         self.settingsSchemaVersion = settingsSchemaVersion
+        self.textProcessing = textProcessing
+        self.enablePersistentCache = enablePersistentCache
+        self.llmContextWindowSize = max(0, min(12, llmContextWindowSize))
+        self.secondaryComparisonEngine = secondaryComparisonEngine
+        self.enableSystemTTS = enableSystemTTS
+        self.ttsSpeakOriginal = ttsSpeakOriginal
+        self.ttsSpeechRate = max(0.25, min(0.72, ttsSpeechRate))
+        self.enableInteractiveWordLookup = enableInteractiveWordLookup
+        self.enableJapaneseFurigana = enableJapaneseFurigana
+        self.ocrSimilarityThreshold = max(0.55, min(0.98, ocrSimilarityThreshold))
+        self.defaultInputSourceMode = defaultInputSourceMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -247,6 +290,17 @@ public struct TranslationSettings: Codable, Sendable, Hashable {
         }
         self.enableLiveOCRTranslation = try c.decodeIfPresent(Bool.self, forKey: .enableLiveOCRTranslation) ?? true
         self.googleAPIKey = try c.decodeIfPresent(String.self, forKey: .googleAPIKey) ?? ""
+        self.textProcessing = try c.decodeIfPresent(TextProcessingOptions.self, forKey: .textProcessing) ?? TextProcessingOptions()
+        self.enablePersistentCache = try c.decodeIfPresent(Bool.self, forKey: .enablePersistentCache) ?? true
+        self.llmContextWindowSize = max(0, min(12, try c.decodeIfPresent(Int.self, forKey: .llmContextWindowSize) ?? 6))
+        self.secondaryComparisonEngine = try c.decodeIfPresent(OnlineTranslationEngine.self, forKey: .secondaryComparisonEngine)
+        self.enableSystemTTS = try c.decodeIfPresent(Bool.self, forKey: .enableSystemTTS) ?? false
+        self.ttsSpeakOriginal = try c.decodeIfPresent(Bool.self, forKey: .ttsSpeakOriginal) ?? false
+        self.ttsSpeechRate = max(0.25, min(0.72, try c.decodeIfPresent(Double.self, forKey: .ttsSpeechRate) ?? 0.52))
+        self.enableInteractiveWordLookup = try c.decodeIfPresent(Bool.self, forKey: .enableInteractiveWordLookup) ?? true
+        self.enableJapaneseFurigana = try c.decodeIfPresent(Bool.self, forKey: .enableJapaneseFurigana) ?? true
+        self.ocrSimilarityThreshold = max(0.55, min(0.98, try c.decodeIfPresent(Double.self, forKey: .ocrSimilarityThreshold) ?? 0.88))
+        self.defaultInputSourceMode = try c.decodeIfPresent(LiveInputSourceMode.self, forKey: .defaultInputSourceMode) ?? .windowOCR
     }
 }
 
@@ -905,9 +959,14 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
     }
 
     public func translate(_ text: String, context: String? = nil) async throws -> String {
+        try await translate(text, context: context, glossaryPrompt: nil)
+    }
+
+    public func translate(_ text: String, context: String?, glossaryPrompt: String?) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if let cached = cache[trimmed] {
+        let useCache = (context?.isEmpty != false) && (glossaryPrompt?.isEmpty != false)
+        if useCache, let cached = cache[trimmed] {
             return cached
         }
 
@@ -926,12 +985,15 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
         let targetName = settings.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? settings.targetLanguageCode.englishPromptName
             : settings.targetLanguage
-        let systemPrompt = """
+        var systemPrompt = """
         You are an accurate game localization translator. Translate the user's game dialogue or UI text naturally into \(targetName). Preserve character tone, formatting tags, and placeholders. Output ONLY the translated text with no commentary.
         """
+        if let glossaryPrompt, !glossaryPrompt.isEmpty {
+            systemPrompt += "\n\n" + glossaryPrompt
+        }
         var userPrompt = trimmed
         if let context, !context.isEmpty {
-            userPrompt = "Context: \(context)\nText:\n\(trimmed)"
+            userPrompt = "\(context)\n\nLatest line to translate:\n\(trimmed)"
         }
 
         let payload: [String: Any] = [
@@ -962,7 +1024,9 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
         }
 
         let result = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        cache[trimmed] = result
+        if useCache {
+            cache[trimmed] = result
+        }
         return result
     }
 }
@@ -1286,13 +1350,19 @@ public actor UnifiedOnlineTranslator {
     private let googleTranslator: GoogleWebTranslator
     private let microsoftTranslator: MicrosoftWebTranslator
     private let openAITranslator: OpenAICompatibleTranslator
+    private let persistentCache: PersistentTranslationCache?
 
-    public init(settings: TranslationSettings, session: URLSession? = nil) {
+    public init(
+        settings: TranslationSettings,
+        session: URLSession? = nil,
+        persistentCache: PersistentTranslationCache? = nil
+    ) {
         self.settings = settings
         self.appleTranslator = AppleNativeTranslator()
         self.googleTranslator = GoogleWebTranslator(apiKey: settings.googleAPIKey, session: session)
         self.microsoftTranslator = MicrosoftWebTranslator(session: session)
         self.openAITranslator = OpenAICompatibleTranslator(settings: settings, session: session ?? .shared)
+        self.persistentCache = persistentCache
     }
 
     public func updateSettings(_ newSettings: TranslationSettings) async {
@@ -1307,12 +1377,83 @@ public actor UnifiedOnlineTranslator {
 
     public func clearOnlineCaches() async {
         await microsoftTranslator.clearCache()
+        await persistentCache?.clear()
+    }
+
+    private func runSingleEngine(
+        _ engine: OnlineTranslationEngine,
+        text: String,
+        source: TranslationLanguageCode,
+        target: TranslationLanguageCode,
+        context: String?,
+        glossaryEntries: [GameGlossaryEntry],
+        bypassCooldown: Bool
+    ) async throws -> (text: String, usedFallback: Bool, needsPack: Bool, actualEngine: OnlineTranslationEngine, fromCache: Bool) {
+        let glossaryFP = GlossaryProtection.fingerprint(for: glossaryEntries)
+        let cacheKey = PersistentTranslationCache.makeKey(
+            engine: engine,
+            source: source,
+            target: target,
+            glossaryFingerprint: glossaryFP,
+            text: text
+        )
+        let usePersistent = settings.enablePersistentCache && (engine != .customOpenAI || context?.isEmpty != false)
+        if usePersistent, let persistentCache, let hit = await persistentCache.lookup(key: cacheKey) {
+            return (hit, false, false, engine, true)
+        }
+
+        let outputText: String
+        var usedFallback = false
+        var needsPack = false
+        var actualEngine = engine
+
+        switch engine {
+        case .appleNative:
+            let protected = GlossaryProtection.protect(text: text, entries: glossaryEntries)
+            do {
+                let rawOut = try await appleTranslator.translate(protected.protectedText, source: source, target: target)
+                outputText = GlossaryProtection.restore(in: rawOut, replacements: protected.replacements)
+            } catch HakuCore.TranslationError.appleLanguagePackNotInstalled {
+                guard settings.autoFallbackToGoogleIfAppleUnavailable else {
+                    throw TranslationError.appleLanguagePackNotInstalled(source: source.rawValue, target: target.rawValue)
+                }
+                let rawFallback = try await googleTranslator.translate(protected.protectedText, source: source, target: target, bypassCooldown: bypassCooldown)
+                outputText = GlossaryProtection.restore(in: rawFallback, replacements: protected.replacements)
+                usedFallback = true
+                needsPack = true
+                actualEngine = .googleTranslate
+            }
+
+        case .googleTranslate:
+            let protected = GlossaryProtection.protect(text: text, entries: glossaryEntries)
+            let rawOut = try await googleTranslator.translate(protected.protectedText, source: source, target: target, bypassCooldown: bypassCooldown)
+            outputText = GlossaryProtection.restore(in: rawOut, replacements: protected.replacements)
+
+        case .microsoftTranslate:
+            let protected = GlossaryProtection.protect(text: text, entries: glossaryEntries)
+            let rawOut = try await microsoftTranslator.translate(protected.protectedText, source: source, target: target)
+            outputText = GlossaryProtection.restore(in: rawOut, replacements: protected.replacements)
+
+        case .customOpenAI:
+            let glossaryPrompt = GlossaryProtection.formatLLMPromptBlock(glossaryEntries)
+            outputText = try await openAITranslator.translate(
+                text,
+                context: context,
+                glossaryPrompt: glossaryPrompt.isEmpty ? nil : glossaryPrompt
+            )
+        }
+
+        if usePersistent, let persistentCache, !outputText.isEmpty, !usedFallback {
+            await persistentCache.store(key: cacheKey, value: outputText)
+        }
+        return (outputText, usedFallback, needsPack, actualEngine, false)
     }
 
     public func translate(
         _ text: String,
         sourceOverride: TranslationLanguageCode? = nil,
         context: String? = nil,
+        glossaryEntries: [GameGlossaryEntry] = [],
         bypassCooldown: Bool = false
     ) async throws -> OnlineTranslationResult {
         let start = CFAbsoluteTimeGetCurrent()
@@ -1323,36 +1464,42 @@ public actor UnifiedOnlineTranslator {
             max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded()))
         }
 
-        switch settings.engine {
-        case .appleNative:
-            do {
-                let translated = try await appleTranslator.translate(text, source: src, target: dst)
-                return OnlineTranslationResult(text: translated, engineUsed: .appleNative, elapsedMs: elapsed())
-            } catch HakuCore.TranslationError.appleLanguagePackNotInstalled {
-                guard settings.autoFallbackToGoogleIfAppleUnavailable else {
-                    throw TranslationError.appleLanguagePackNotInstalled(source: src.rawValue, target: dst.rawValue)
-                }
-                let fallback = try await googleTranslator.translate(text, source: src, target: dst, bypassCooldown: bypassCooldown)
-                return OnlineTranslationResult(
-                    text: fallback,
-                    engineUsed: .googleTranslate,
-                    elapsedMs: elapsed(),
-                    usedGoogleFallback: true,
-                    needsApplePack: true
-                )
+        let primary = try await runSingleEngine(
+            settings.engine,
+            text: text,
+            source: src,
+            target: dst,
+            context: context,
+            glossaryEntries: glossaryEntries,
+            bypassCooldown: bypassCooldown
+        )
+
+        var secondaryText: String?
+        var secondaryEngineUsed: OnlineTranslationEngine?
+        if let secondary = settings.secondaryComparisonEngine, secondary != settings.engine {
+            if let secondOut = try? await runSingleEngine(
+                secondary,
+                text: text,
+                source: src,
+                target: dst,
+                context: context,
+                glossaryEntries: glossaryEntries,
+                bypassCooldown: bypassCooldown
+            ) {
+                secondaryText = secondOut.text
+                secondaryEngineUsed = secondOut.actualEngine
             }
-
-        case .googleTranslate:
-            let translated = try await googleTranslator.translate(text, source: src, target: dst, bypassCooldown: bypassCooldown)
-            return OnlineTranslationResult(text: translated, engineUsed: .googleTranslate, elapsedMs: elapsed())
-
-        case .microsoftTranslate:
-            let translated = try await microsoftTranslator.translate(text, source: src, target: dst)
-            return OnlineTranslationResult(text: translated, engineUsed: .microsoftTranslate, elapsedMs: elapsed())
-
-        case .customOpenAI:
-            let translated = try await openAITranslator.translate(text, context: context)
-            return OnlineTranslationResult(text: translated, engineUsed: .customOpenAI, elapsedMs: elapsed())
         }
+
+        return OnlineTranslationResult(
+            text: primary.text,
+            engineUsed: primary.actualEngine,
+            elapsedMs: elapsed(),
+            usedGoogleFallback: primary.usedFallback,
+            needsApplePack: primary.needsPack,
+            secondaryText: secondaryText,
+            secondaryEngineUsed: secondaryEngineUsed,
+            fromCache: primary.fromCache
+        )
     }
 }

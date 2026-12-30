@@ -1135,11 +1135,45 @@ public enum NodeShimScript {
             return raw;
           };
 
+          // Live dialogue bridge (zero-OCR direct extraction for Playfolio Live Translator 2.0)
+          let hakuDialogueQueue = [];
+          let hakuDialogueSpeaker = "";
+          let hakuDialogueTimer = 0;
+          let hakuLastDialogue = "";
+          const emitHakuDialogue = (rawText, speaker) => safeShimCall("emitHakuDialogue", undefined, () => {
+            if (typeof rawText !== "string") return;
+            const cleaned = rawText.trim();
+            if (!cleaned) return;
+            if (typeof speaker === "string" && speaker.trim()) {
+              hakuDialogueSpeaker = speaker.trim();
+            }
+            hakuDialogueQueue.push(cleaned);
+            if (hakuDialogueTimer) clearTimeout(hakuDialogueTimer);
+            hakuDialogueTimer = setTimeout(() => {
+              hakuDialogueTimer = 0;
+              const joined = hakuDialogueQueue.splice(0, hakuDialogueQueue.length).join("\\n").trim();
+              const sp = hakuDialogueSpeaker;
+              hakuDialogueSpeaker = "";
+              if (!joined || joined === hakuLastDialogue) return;
+              hakuLastDialogue = joined;
+              try {
+                const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hakuDialogue;
+                if (handler) {
+                  handler.postMessage({ engine: "WKWebView", speaker: sp, text: joined.slice(0, 4000) });
+                }
+              } catch (_) {}
+            }, 120);
+          });
+
           const installRPGMakerHooks = () => safeShimCall("installRPGMakerHooks", undefined, () => {
             if (typeof Game_Message !== "undefined" && Game_Message !== null && Game_Message.prototype && !Game_Message.prototype.__hakuHooked) {
               const origAdd = Game_Message.prototype.add;
               if (typeof origAdd === "function") {
                 Game_Message.prototype.add = function(text) {
+                  try {
+                    const speaker = (typeof this.speakerName === "function") ? String(this.speakerName() || "") : "";
+                    emitHakuDialogue(String(text ?? ""), speaker);
+                  } catch (_) {}
                   return origAdd.call(this, translateString(text));
                 };
               }
@@ -1153,6 +1187,21 @@ public enum NodeShimScript {
                 };
               }
               Window_Base.prototype.__hakuHooked = true;
+            }
+            // Optional TyranoScript live dialogue hook
+            const kagText = window.tyrano && window.tyrano.plugin && window.tyrano.plugin.kag && window.tyrano.plugin.kag.tag && window.tyrano.plugin.kag.tag.text;
+            if (kagText && typeof kagText.start === "function" && !kagText.__hakuHooked) {
+              const origStart = kagText.start;
+              kagText.start = function(pm) {
+                try {
+                  if (pm && typeof pm.val === "string") {
+                    const sp = (typeof pm.chara_name === "string") ? pm.chara_name : "";
+                    emitHakuDialogue(pm.val, sp);
+                  }
+                } catch (_) {}
+                return origStart.call(this, pm);
+              };
+              kagText.__hakuHooked = true;
             }
           });
 

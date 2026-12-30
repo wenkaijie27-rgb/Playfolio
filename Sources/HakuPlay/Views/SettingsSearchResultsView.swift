@@ -514,6 +514,14 @@ struct SettingsSearchResultsView: View {
                 }
             ))
 
+        case .textProcessingAndMemory, .languageLearningAndTTS:
+            Button(t("前往配置", "Open Pane")) {
+                appState.settingsSearchQuery = ""
+                appState.openSettings(.translationOCR, scrollTo: id.scrollAnchorID)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
         case .showAdvancedDeveloperTools:
             HakuToggleSwitch(isOn: Binding(
                 get: { appState.settings.showAdvancedDeveloperTools },

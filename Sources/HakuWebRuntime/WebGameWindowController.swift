@@ -163,6 +163,22 @@ private final class TelemetryScriptHandler: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
+private final class DialogueScriptHandler: NSObject, WKScriptMessageHandler {
+    var onDialogue: ((String?, String) -> Void)?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any],
+              let text = body["text"] as? String else {
+            return
+        }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let sp = (body["speaker"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        onDialogue?((sp?.isEmpty == false) ? sp : nil, cleaned)
+    }
+}
+
+@MainActor
 private final class LogScriptHandler: NSObject, WKScriptMessageHandler {
     var onLog: ((String) -> Void)?
 
@@ -191,6 +207,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
     private let onAudioSpeedChanged: ((Double, Double, Bool) -> Void)?
     private let onFPSMeasured: ((Double) -> Void)?
     private let onDiagnosticLog: (@Sendable (String) -> Void)?
+    private let onLiveDialogue: (@Sendable (LiveDialogueEvent) -> Void)?
     private let onWindowClosed: (TimeInterval) -> Void
     private let enableDebugTestMode: Bool
     private let startedAt = Date()
@@ -224,6 +241,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         onAudioSpeedChanged: ((Double, Double, Bool) -> Void)? = nil,
         onFPSMeasured: ((Double) -> Void)? = nil,
         onDiagnosticLog: (@Sendable (String) -> Void)? = nil,
+        onLiveDialogue: (@Sendable (LiveDialogueEvent) -> Void)? = nil,
         onWindowClosed: @escaping (TimeInterval) -> Void
     ) {
         self.processingLimit = initialLimit
@@ -236,6 +254,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         self.onAudioSpeedChanged = onAudioSpeedChanged
         self.onFPSMeasured = onFPSMeasured
         self.onDiagnosticLog = onDiagnosticLog
+        self.onLiveDialogue = onLiveDialogue
         self.onWindowClosed = onWindowClosed
 
         self.hudState.speedMultiplier = min(5.0, max(0.5, initialSpeed))
@@ -317,6 +336,19 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
             onDiagnosticLog?(line)
         }
         userContent.add(logHandler, name: "hakuLog")
+        let dialogueHandler = DialogueScriptHandler()
+        let gameID = game.id
+        let gameTitle = game.displayTitle
+        dialogueHandler.onDialogue = { [onLiveDialogue] speaker, text in
+            onLiveDialogue?(LiveDialogueEvent(
+                gameID: gameID,
+                gameTitle: gameTitle,
+                engineLabel: "WKWebView",
+                speaker: speaker,
+                text: text
+            ))
+        }
+        userContent.add(dialogueHandler, name: "hakuDialogue")
         config.userContentController = userContent
         onDiagnosticLog?("[WebRuntime] Loaded \(game.displayTitle) (entry: \(entryRel), arch: \(hostArch), missing-image guard: on, same-origin shim: on)\n")
 
@@ -611,6 +643,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         let elapsed = Date().timeIntervalSince(startedAt)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "hakuTelemetry")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "hakuLog")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "hakuDialogue")
         webView.stopLoading()
         onWindowClosed(elapsed)
     }

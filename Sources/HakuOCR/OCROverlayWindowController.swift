@@ -15,6 +15,7 @@ public final class OCROverlayState {
     public var preset: OCRLanguagePreset = .auto
     public var engine: OnlineTranslationEngine = .appleNative
     public var targetLanguage: TranslationLanguageCode = .zhHans
+    public var inputMode: LiveInputSourceMode = .windowOCR
     public var liveTranslationEnabled: Bool = true
     public var captureRegion: WindowCaptureRegion = .fullWindow
     public var dockToGame: Bool = true
@@ -24,8 +25,14 @@ public final class OCROverlayState {
     public var isPreparingApplePack: Bool = false
     public var appleTaskConfiguration: TranslationSession.Configuration?
     public var appleTaskMode: OCROverlayAppleTaskMode?
+    public var speakerName: String = ""
+    public var hookedGameTitle: String = ""
+    public var hookedEngineLabel: String = ""
+    public var activeGameID: UUID?
     public var recognizedText: String = ""
     public var translatedText: String = ""
+    public var secondaryTranslatedText: String = ""
+    public var secondaryEngineBadge: String = ""
     public var translationError: String = ""
     public var translationHint: String = ""
     public var isTranslating: Bool = false
@@ -35,6 +42,19 @@ public final class OCROverlayState {
     public var isScanning: Bool = false
     public var autoWatch: Bool = false
     public var hasScreenPermission: Bool = true
+    public var clickThroughEnabled: Bool = false
+    public var showHistory: Bool = false
+    public var historySearchQuery: String = ""
+    public var historyEntries: [LiveDialogueHistoryEntry] = []
+    public var wordLookupMode: Bool = false
+    public var analyzedTokens: [AnalyzedToken] = []
+    public var selectedWord: String = ""
+    public var selectedWordDefinition: String = ""
+    public var enableInteractiveWordLookup: Bool = true
+    public var enableJapaneseFurigana: Bool = true
+    public var enableSystemTTS: Bool = false
+    public var ttsSpeakOriginal: Bool = false
+    public var isSpeaking: Bool = false
     public var language: AppLanguage = .system
 
     public var selectedWindow: CaptureTargetWindow? {
@@ -215,12 +235,18 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private let capturer = ScreenRegionCapturer()
     private let regionSelector = WindowRegionSelectorController()
     private let mtoolDictionary: MToolDictionary
+    private let glossaryStore: GameGlossaryStore?
+    private let persistentCache: PersistentTranslationCache?
+    private let contextBuffer = DialogueContextBuffer()
+    private let speechService = NativeSpeechService()
+    private var clipboardMonitor: ClipboardTextMonitor?
     private let activeGameWindowHintsProvider: () -> (pids: Set<pid_t>, webWindowNumbers: Set<Int>)
     private var translator: UnifiedOnlineTranslator
     private var translationSettings: TranslationSettings
 
     private var watchTask: Task<Void, Never>?
     private var dockFollowTask: Task<Void, Never>?
+    private var clickThroughMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var parentWindowObservers: [NSObjectProtocol] = []
 
@@ -230,21 +256,26 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private var lastRecognizedText: String = ""
     private var lastFrameFingerprint: UInt64 = 0
     private var pendingStableFingerprint: UInt64 = 0
+    private var pendingTypewriterText: String = ""
     private var lastDockedGameFrame: CGRect = .zero
     private var activeScanGeneration: UInt64 = 0
 
     public init(
         mtoolDictionary: MToolDictionary,
         translationSettings: TranslationSettings,
+        glossaryStore: GameGlossaryStore? = nil,
+        persistentCache: PersistentTranslationCache? = nil,
         language: AppLanguage = .system,
         activeGameWindowHintsProvider: @escaping () -> (pids: Set<pid_t>, webWindowNumbers: Set<Int>) = { ([], []) }
     ) {
         self.mtoolDictionary = mtoolDictionary
+        self.glossaryStore = glossaryStore
+        self.persistentCache = persistentCache
         self.translationSettings = translationSettings
         self.activeGameWindowHintsProvider = activeGameWindowHintsProvider
-        self.translator = UnifiedOnlineTranslator(settings: translationSettings)
+        self.translator = UnifiedOnlineTranslator(settings: translationSettings, persistentCache: persistentCache)
 
-        let initialRect = NSRect(x: 240, y: 180, width: 412, height: 420)
+        let initialRect = NSRect(x: 240, y: 180, width: 428, height: 468)
         let panel = GlassTranslatorPanel(
             contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -271,13 +302,26 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         state.language = language
         state.engine = translationSettings.engine
         state.targetLanguage = translationSettings.targetLanguageCode
+        state.inputMode = translationSettings.defaultInputSourceMode
         state.liveTranslationEnabled = translationSettings.enableLiveOCRTranslation
+        state.enableInteractiveWordLookup = translationSettings.enableInteractiveWordLookup
+        state.enableJapaneseFurigana = translationSettings.enableJapaneseFurigana
+        state.enableSystemTTS = translationSettings.enableSystemTTS
+        state.ttsSpeakOriginal = translationSettings.ttsSpeakOriginal
         state.preset = Self.preset(for: translationSettings.sourceLanguage)
         state.statusText = Self.defaultIdleStatus(language)
         state.hasScreenPermission = capturer.hasPermission()
 
+        self.clipboardMonitor = ClipboardTextMonitor { [weak self] copied in
+            guard let self, self.isSessionOpen, self.state.inputMode == .clipboard else { return }
+            self.ingestExternalText(copied, sourceKind: .clipboard, speaker: nil, engineBadge: L10n.t("剪贴板", "Clipboard", self.state.language))
+        }
+
         let rootView = SideBySideTranslatorView(
             state: state,
+            onChangeInputMode: { [weak self] mode in
+                self?.setInputMode(mode)
+            },
             onRefreshWindows: { [weak self] in
                 Task { await self?.refreshTargetWindows(autoSelectGame: false, focusSelected: false) }
             },
@@ -297,10 +341,32 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 self?.setDockToGame(enabled)
             },
             onRefreshScan: { [weak self] in
-                Task { await self?.scanOnce(force: true, bypassCooldown: true) }
+                self?.refreshCurrentInput()
             },
             onToggleAutoWatch: { [weak self] enabled in
                 self?.setAutoWatch(enabled)
+            },
+            onToggleClickThrough: { [weak self] enabled in
+                self?.setClickThrough(enabled)
+            },
+            onToggleHistory: { [weak self] in
+                self?.state.showHistory.toggle()
+            },
+            onClearHistory: { [weak self] in
+                self?.state.historyEntries.removeAll()
+                Task { await self?.contextBuffer.clear() }
+            },
+            onToggleWordLookupMode: { [weak self] in
+                self?.toggleWordLookupMode()
+            },
+            onSelectToken: { [weak self] token in
+                self?.lookupWord(token)
+            },
+            onSpeakOriginal: { [weak self] in
+                self?.toggleSpeak(original: true)
+            },
+            onSpeakTranslation: { [weak self] in
+                self?.toggleSpeak(original: false)
             },
             onChangePreset: { [weak self] newPreset in
                 self?.applyPreset(newPreset)
@@ -340,6 +406,7 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 let badge = OnlineTranslationEngine.appleNative.localizedShortBadge(self.state.language)
                 self.state.lastTranslationBadge = "\(badge) · \(elapsedMs) ms"
                 self.state.statusText = L10n.t("已完成翻译", "Translated", self.state.language)
+                self.recordHistoryAndContext(original: self.state.recognizedText, translated: translatedText, secondary: nil, badge: badge, secondaryBadge: nil)
             },
             onAppleTranslationFailed: { [weak self] errMsg in
                 guard let self else { return }
@@ -489,11 +556,199 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         state.engine = newSettings.engine
         state.targetLanguage = newSettings.targetLanguageCode
         state.liveTranslationEnabled = newSettings.enableLiveOCRTranslation
+        state.enableInteractiveWordLookup = newSettings.enableInteractiveWordLookup
+        state.enableJapaneseFurigana = newSettings.enableJapaneseFurigana
+        state.enableSystemTTS = newSettings.enableSystemTTS
+        state.ttsSpeakOriginal = newSettings.ttsSpeakOriginal
         if newSettings.engine != .appleNative {
             state.needsApplePackPrompt = false
         }
+        if !state.recognizedText.isEmpty && state.wordLookupMode {
+            state.analyzedTokens = NativeTextAnalyzer.tokenize(
+                state.recognizedText,
+                language: state.preset.translationSourceLanguage,
+                includeJapaneseFurigana: state.enableJapaneseFurigana
+            )
+        }
         Task {
             await translator.updateSettings(newSettings)
+        }
+    }
+
+    public func setInputMode(_ mode: LiveInputSourceMode) {
+        state.inputMode = mode
+        translationSettings.defaultInputSourceMode = mode
+        onSettingsMutated?(translationSettings)
+
+        if mode == .windowOCR {
+            clipboardMonitor?.stop()
+            state.hasScreenPermission = capturer.hasPermission()
+            if state.autoWatch && isSessionOpen { startAutoWatchLoop() }
+            state.statusText = L10n.t("窗口 OCR 模式：选择游戏窗口后刷新或开启自动。", "Window OCR mode: pick a window and refresh or enable Auto.", state.language)
+        } else if mode == .clipboard {
+            watchTask?.cancel()
+            watchTask = nil
+            if isSessionOpen {
+                clipboardMonitor?.start()
+            }
+            state.statusText = L10n.t("剪贴板监听已开启：复制任意游戏台词自动翻译（零录屏权限）。", "Clipboard watcher active: copy any dialogue line to translate (no permissions needed).", state.language)
+        } else {
+            clipboardMonitor?.stop()
+            watchTask?.cancel()
+            watchTask = nil
+            state.statusText = L10n.t("引擎直出模式：实时接收 WKWebView / mkxp-z 游戏台词（零 OCR、零权限）。", "Engine Hook mode: receiving live dialogue directly from WKWebView / mkxp-z.", state.language)
+        }
+    }
+
+    public func ingestLiveDialogue(_ event: LiveDialogueEvent) {
+        state.hookedGameTitle = event.gameTitle
+        state.hookedEngineLabel = event.engineLabel
+        state.activeGameID = event.gameID
+        guard isSessionOpen, state.inputMode == .engineHook else { return }
+        ingestExternalText(
+            event.text,
+            sourceKind: .engineHook,
+            speaker: event.speaker,
+            engineBadge: event.engineLabel
+        )
+    }
+
+    private func ingestExternalText(
+        _ rawText: String,
+        sourceKind: LiveInputSourceMode,
+        speaker: String?,
+        engineBadge: String
+    ) {
+        let processed = LiveTextProcessor.process(rawText, options: translationSettings.textProcessing)
+        guard !processed.isEmpty else { return }
+        let sim = LiveTextProcessor.normalizedLevenshteinSimilarity(processed, lastRecognizedText)
+        if !lastRecognizedText.isEmpty && sim >= translationSettings.ocrSimilarityThreshold {
+            return
+        }
+        activeScanGeneration &+= 1
+        lastRecognizedText = processed
+        state.speakerName = speaker ?? ""
+        state.recognizedText = processed
+        state.lastOCRBadge = engineBadge
+        state.selectedWord = ""
+        state.selectedWordDefinition = ""
+        if state.wordLookupMode {
+            state.analyzedTokens = NativeTextAnalyzer.tokenize(
+                processed,
+                language: state.preset.translationSourceLanguage,
+                includeJapaneseFurigana: state.enableJapaneseFurigana
+            )
+        }
+        if state.enableSystemTTS && state.ttsSpeakOriginal {
+            speechService.speak(processed, language: state.preset.translationSourceLanguage, rate: translationSettings.ttsSpeechRate)
+        }
+        Task {
+            await translateCurrentText(processed, ocrElapsedMs: 0, bypassCooldown: false)
+        }
+    }
+
+    private func refreshCurrentInput() {
+        switch state.inputMode {
+        case .windowOCR:
+            Task { await scanOnce(force: true, bypassCooldown: true) }
+        case .clipboard:
+            if let text = NSPasteboard.general.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ingestExternalText(text, sourceKind: .clipboard, speaker: nil, engineBadge: L10n.t("剪贴板", "Clipboard", state.language))
+            }
+        case .engineHook:
+            if !state.recognizedText.isEmpty {
+                Task { await translateCurrentText(state.recognizedText, ocrElapsedMs: 0, bypassCooldown: true) }
+            }
+        }
+    }
+
+    private func setClickThrough(_ enabled: Bool) {
+        state.clickThroughEnabled = enabled
+        guard let panel = window else { return }
+        panel.ignoresMouseEvents = enabled
+        if let existing = clickThroughMonitor {
+            NSEvent.removeMonitor(existing)
+            clickThroughMonitor = nil
+        }
+        if enabled && isSessionOpen {
+            clickThroughMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.state.clickThroughEnabled, let panel = self.window else { return }
+                    let mouse = NSEvent.mouseLocation
+                    let f = panel.frame
+                    // Top 44pt bar stays interactive so user can always toggle click-through back off.
+                    let headerRect = CGRect(x: f.minX, y: f.maxY - 44, width: f.width, height: 44)
+                    panel.ignoresMouseEvents = !headerRect.contains(mouse)
+                }
+            }
+            state.statusText = L10n.t("已开启鼠标穿透（鼠标移至顶部工具栏即可操作）", "Click-through active (hover top bar to interact)", state.language)
+        } else {
+            state.statusText = L10n.t("已关闭鼠标穿透", "Click-through disabled", state.language)
+        }
+    }
+
+    private func toggleWordLookupMode() {
+        state.wordLookupMode.toggle()
+        state.selectedWord = ""
+        state.selectedWordDefinition = ""
+        if state.wordLookupMode && !state.recognizedText.isEmpty {
+            state.analyzedTokens = NativeTextAnalyzer.tokenize(
+                state.recognizedText,
+                language: state.preset.translationSourceLanguage,
+                includeJapaneseFurigana: state.enableJapaneseFurigana
+            )
+        }
+    }
+
+    private func lookupWord(_ token: AnalyzedToken) {
+        guard token.isWord else { return }
+        state.selectedWord = token.text
+        if let def = NativeTextAnalyzer.lookupSystemDictionary(word: token.text) {
+            state.selectedWordDefinition = def
+        } else {
+            state.selectedWordDefinition = L10n.t("系统词典暂未收录「\(token.text)」", "No system dictionary entry for \"\(token.text)\"", state.language)
+        }
+    }
+
+    private func toggleSpeak(original: Bool) {
+        if speechService.isSpeaking {
+            speechService.stop()
+            state.isSpeaking = false
+            return
+        }
+        let text = original ? state.recognizedText : state.translatedText
+        let langCode = original ? state.preset.translationSourceLanguage : state.targetLanguage
+        guard !text.isEmpty else { return }
+        speechService.speak(text, language: langCode, rate: translationSettings.ttsSpeechRate)
+        state.isSpeaking = true
+    }
+
+    private func recordHistoryAndContext(
+        original: String,
+        translated: String,
+        secondary: String?,
+        badge: String,
+        secondaryBadge: String?
+    ) {
+        guard !original.isEmpty, !translated.isEmpty else { return }
+        let sp = state.speakerName.isEmpty ? nil : state.speakerName
+        let entry = LiveDialogueHistoryEntry(
+            sourceKind: state.inputMode,
+            speaker: sp,
+            original: original,
+            translated: translated,
+            secondaryTranslated: secondary,
+            engineBadge: badge,
+            secondaryEngineBadge: secondaryBadge
+        )
+        if state.historyEntries.first?.original != original {
+            state.historyEntries.insert(entry, at: 0)
+            if state.historyEntries.count > 200 {
+                state.historyEntries.removeLast(state.historyEntries.count - 200)
+            }
+        }
+        Task {
+            await contextBuffer.append(speaker: sp, original: original, translated: translated)
         }
     }
 
@@ -613,15 +868,22 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private func clearResultsForNewTarget() {
         activeScanGeneration &+= 1
         lastRecognizedText = ""
+        pendingTypewriterText = ""
         lastFrameFingerprint = 0
         pendingStableFingerprint = 0
         lastDockedGameFrame = .zero
+        state.speakerName = ""
         state.recognizedText = ""
         state.translatedText = ""
+        state.secondaryTranslatedText = ""
+        state.secondaryEngineBadge = ""
         state.translationError = ""
         state.translationHint = ""
         state.lastOCRBadge = ""
         state.lastTranslationBadge = ""
+        state.selectedWord = ""
+        state.selectedWordDefinition = ""
+        state.analyzedTokens = []
         state.isTranslating = false
     }
 
@@ -766,9 +1028,14 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 positionWindowOnActiveScreen(window, anchorWindow: anchorWindow)
                 window.orderFrontRegardless()
             }
+            if state.inputMode == .clipboard {
+                clipboardMonitor?.start()
+            }
             onVisibilityChanged?(true)
-            Task {
-                await refreshTargetWindows(autoSelectGame: true, focusSelected: false)
+            if state.inputMode == .windowOCR {
+                Task {
+                    await refreshTargetWindows(autoSelectGame: true, focusSelected: false)
+                }
             }
         }
     }
@@ -777,6 +1044,10 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         isSessionOpen = false
         regionSelector.cancelSelection()
         setAutoWatch(false)
+        setClickThrough(false)
+        clipboardMonitor?.stop()
+        speechService.stop()
+        state.isSpeaking = false
         stopDockFollowLoop()
         detachParentWindow()
         window?.orderOut(nil)
@@ -787,6 +1058,10 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         isSessionOpen = false
         regionSelector.cancelSelection()
         setAutoWatch(false)
+        setClickThrough(false)
+        clipboardMonitor?.stop()
+        speechService.stop()
+        state.isSpeaking = false
         stopDockFollowLoop()
         detachParentWindow()
         onVisibilityChanged?(false)
@@ -946,6 +1221,7 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
 
     private func copyToClipboard(_ text: String, label: String) {
         guard !text.isEmpty else { return }
+        clipboardMonitor?.ignoreNextText(text)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         state.statusText = L10n.t("已复制\(label)", "Copied \(label)", state.language)
@@ -1019,10 +1295,12 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
             guard generation == activeScanGeneration else { return }
             state.lastOCRBadge = "\(result.elapsedMilliseconds) ms"
 
-            if result.text.isEmpty {
+            let processed = LiveTextProcessor.process(result.text, options: translationSettings.textProcessing)
+            if processed.isEmpty {
                 if force {
                     state.recognizedText = ""
                     state.translatedText = ""
+                    state.secondaryTranslatedText = ""
                     state.translationError = ""
                     state.translationHint = ""
                     state.lastTranslationBadge = ""
@@ -1031,13 +1309,37 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 return
             }
 
-            if !force && Self.isNearDuplicate(result.text, lastRecognizedText) {
-                return
+            if !force {
+                let sim = LiveTextProcessor.normalizedLevenshteinSimilarity(processed, lastRecognizedText)
+                if sim >= translationSettings.ocrSimilarityThreshold {
+                    pendingTypewriterText = ""
+                    return
+                }
+                // Defer once if text looks like mid-typewriter progression (wait for line to finish).
+                if LiveTextProcessor.isIncrementalTypewriterExtension(previous: lastRecognizedText, current: processed),
+                   pendingTypewriterText != processed {
+                    pendingTypewriterText = processed
+                    return
+                }
             }
-            lastRecognizedText = result.text
-            state.recognizedText = result.text
+            pendingTypewriterText = ""
+            lastRecognizedText = processed
+            state.speakerName = ""
+            state.recognizedText = processed
+            state.selectedWord = ""
+            state.selectedWordDefinition = ""
+            if state.wordLookupMode {
+                state.analyzedTokens = NativeTextAnalyzer.tokenize(
+                    processed,
+                    language: state.preset.translationSourceLanguage,
+                    includeJapaneseFurigana: state.enableJapaneseFurigana
+                )
+            }
+            if state.enableSystemTTS && state.ttsSpeakOriginal {
+                speechService.speak(processed, language: state.preset.translationSourceLanguage, rate: translationSettings.ttsSpeechRate)
+            }
 
-            await translateCurrentText(result.text, ocrElapsedMs: result.elapsedMilliseconds, bypassCooldown: bypassCooldown)
+            await translateCurrentText(processed, ocrElapsedMs: result.elapsedMilliseconds, bypassCooldown: bypassCooldown)
         } catch {
             if let scError = error as? ScreenCaptureError {
                 if case .permissionDenied = scError {
@@ -1056,6 +1358,8 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private func translateCurrentText(_ text: String, ocrElapsedMs: Int, bypassCooldown: Bool) async {
         // Immediately clear stale translation & errors so old output never lingers beneath new text.
         state.translatedText = ""
+        state.secondaryTranslatedText = ""
+        state.secondaryEngineBadge = ""
         state.translationError = ""
         state.translationHint = ""
         state.lastTranslationBadge = ""
@@ -1064,8 +1368,10 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
             state.isTranslating = false
             state.translatedText = dictHit
             state.needsApplePackPrompt = false
-            state.lastTranslationBadge = L10n.t("MTool 词典", "MTool Hit", state.language)
+            let badge = L10n.t("MTool 词典", "MTool Hit", state.language)
+            state.lastTranslationBadge = badge
             state.statusText = L10n.t("已命中本地 MTool 词典", "Matched local MTool dictionary", state.language)
+            recordHistoryAndContext(original: text, translated: dictHit, secondary: nil, badge: badge, secondaryBadge: nil)
             return
         }
 
@@ -1089,21 +1395,46 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         state.isTranslating = true
         state.statusText = L10n.t("正在翻译...", "Translating...", state.language)
         do {
+            let activeGlossary: [GameGlossaryEntry]
+            if let glossaryStore {
+                activeGlossary = await glossaryStore.mergedActiveEntries(for: state.activeGameID)
+            } else {
+                activeGlossary = []
+            }
+            let rollingContext = await contextBuffer.formattedContext(maxTurns: translationSettings.llmContextWindowSize)
             let output = try await translator.translate(
                 text,
                 sourceOverride: state.preset.translationSourceLanguage,
-                context: "Visual novel / RPG dialogue",
+                context: rollingContext ?? "Visual novel / RPG dialogue",
+                glossaryEntries: activeGlossary,
                 bypassCooldown: bypassCooldown
             )
             state.isTranslating = false
             state.translatedText = output.text
             state.needsApplePackPrompt = output.needsApplePack
+            let cacheMark = output.fromCache ? " · ⚡" : ""
             let badge = output.engineUsed.localizedShortBadge(state.language)
-            state.lastTranslationBadge = "\(badge) · \(output.elapsedMs) ms"
+            state.lastTranslationBadge = "\(badge) · \(output.elapsedMs) ms\(cacheMark)"
+            if let sec = output.secondaryText, !sec.isEmpty, let secEng = output.secondaryEngineUsed {
+                state.secondaryTranslatedText = sec
+                state.secondaryEngineBadge = secEng.localizedShortBadge(state.language)
+            }
             if output.usedGoogleFallback {
                 state.statusText = L10n.t("Apple 语言包未就绪，已回退至 Google 在线", "Apple pack missing · fell back to Google", state.language)
+            } else if output.fromCache {
+                state.statusText = L10n.t("已命中本地持久化缓存（0 流量）", "Matched persistent cache", state.language)
             } else {
                 state.statusText = L10n.t("识别 \(ocrElapsedMs) ms · 翻译 \(output.elapsedMs) ms", "OCR \(ocrElapsedMs) ms · Tx \(output.elapsedMs) ms", state.language)
+            }
+            recordHistoryAndContext(
+                original: text,
+                translated: output.text,
+                secondary: output.secondaryText,
+                badge: badge,
+                secondaryBadge: output.secondaryEngineUsed?.localizedShortBadge(state.language)
+            )
+            if state.enableSystemTTS && !state.ttsSpeakOriginal {
+                speechService.speak(output.text, language: state.targetLanguage, rate: translationSettings.ttsSpeechRate)
             }
         } catch HakuCore.TranslationError.appleLanguagePackNotInstalled {
             let concreteSrc = resolvedConcreteSource(for: text)
@@ -1179,6 +1510,7 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
 
 private struct SideBySideTranslatorView: View {
     @Bindable var state: OCROverlayState
+    let onChangeInputMode: (LiveInputSourceMode) -> Void
     let onRefreshWindows: () -> Void
     let onSelectWindow: (CGWindowID) -> Void
     let onStartRegionSelection: () -> Void
@@ -1187,6 +1519,13 @@ private struct SideBySideTranslatorView: View {
     let onToggleDock: (Bool) -> Void
     let onRefreshScan: () -> Void
     let onToggleAutoWatch: (Bool) -> Void
+    let onToggleClickThrough: (Bool) -> Void
+    let onToggleHistory: () -> Void
+    let onClearHistory: () -> Void
+    let onToggleWordLookupMode: () -> Void
+    let onSelectToken: (AnalyzedToken) -> Void
+    let onSpeakOriginal: () -> Void
+    let onSpeakTranslation: () -> Void
     let onChangePreset: (OCRLanguagePreset) -> Void
     let onChangeEngine: (OnlineTranslationEngine) -> Void
     let onChangeTarget: (TranslationLanguageCode) -> Void
@@ -1203,70 +1542,108 @@ private struct SideBySideTranslatorView: View {
     private func t(_ zh: String, _ en: String) -> String { L10n.t(zh, en, lang) }
 
     var body: some View {
-        VStack(spacing: 10) {
-            // Single clean header bar: Window Picker + Region Select + Refresh + Auto + Settings Menu + Close
+        VStack(spacing: 8) {
+            // Top bar: Mode / Window / Controls / Click-through / History / Settings / Close
             HStack(spacing: 6) {
-                Menu {
-                    if state.availableWindows.isEmpty {
-                        Text(t("暂无可选窗口", "No windows available"))
-                    } else {
-                        ForEach(state.availableWindows) { win in
-                            let active = state.selectedWindowID == win.id
-                            Button((active ? "✓  " : "    ") + win.displayLabel) {
-                                onSelectWindow(win.id)
+                if state.inputMode == .windowOCR {
+                    Menu {
+                        if state.availableWindows.isEmpty {
+                            Text(t("暂无可选窗口", "No windows available"))
+                        } else {
+                            Picker("", selection: Binding(
+                                get: { state.selectedWindowID ?? 0 },
+                                set: { newID in
+                                    if newID != 0 { onSelectWindow(newID) }
+                                }
+                            )) {
+                                ForEach(state.availableWindows) { win in
+                                    Text(win.displayLabel).tag(win.id)
+                                }
                             }
-                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .pickerStyle(.inline)
+                            .labelsHidden()
                         }
+                        Divider()
+                        Button(t("刷新窗口列表", "Refresh Windows")) {
+                            onRefreshWindows()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: state.selectedWindow?.isGameSession == true ? "gamecontroller.fill" : "macwindow")
+                                .font(.system(size: 10))
+                                .foregroundStyle(state.selectedWindow?.isGameSession == true ? Color.green : Color.secondary)
+                            Text(state.selectedWindow?.shortLabel ?? t("选择窗口", "Window"))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .layoutPriority(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Divider()
-                    Button(t("刷新窗口列表", "Refresh Windows")) {
-                        onRefreshWindows()
-                    }
-                } label: {
+                    .help(t("选择目标窗口后将立即切焦并共进退", "Select a window to focus and track together"))
+                } else if state.inputMode == .engineHook {
                     HStack(spacing: 5) {
-                        Image(systemName: state.selectedWindow?.isGameSession == true ? "gamecontroller.fill" : "macwindow")
-                            .font(.system(size: 10))
-                            .foregroundStyle(state.selectedWindow?.isGameSession == true ? Color.green : Color.secondary)
-                        Text(state.selectedWindow?.shortLabel ?? t("选择窗口", "Window"))
+                        Circle()
+                            .fill(state.hookedGameTitle.isEmpty ? Color.secondary.opacity(0.6) : Color.green)
+                            .frame(width: 6, height: 6)
+                        Text(state.hookedGameTitle.isEmpty
+                             ? t("等待 WKWebView / mkxp-z 游戏台词...", "Waiting for WKWebView / mkxp-z dialogue...")
+                             : "\(state.hookedGameTitle) · \(state.hookedEngineLabel)")
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .layoutPriority(1)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.accentColor)
+                        Text(t("剪贴板实时监听中（零权限）", "Clipboard watcher active"))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .help(t("选择目标窗口后将立即切焦并共进退", "Select a window to focus and track together"))
 
-                if state.hasCustomRegion {
-                    Menu {
-                        Button(t("查看范围高亮", "Flash Highlight")) {
-                            onFlashRegionHighlight()
+                if state.inputMode == .windowOCR {
+                    if state.hasCustomRegion {
+                        Menu {
+                            Button(t("查看范围高亮", "Flash Highlight")) { onFlashRegionHighlight() }
+                            Button(t("重新框选...", "Reselect Region...")) { onStartRegionSelection() }
+                            Divider()
+                            Button(t("恢复全窗口", "Reset to Full Window")) { onResetFullWindow() }
+                        } label: {
+                            Image(systemName: "crop")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
                         }
-                        Button(t("重新框选...", "Reselect Region...")) {
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help(t("已自定义识别区域（随窗口缩放同步），点击查看或重置", "Custom region active (tracks resize)"))
+                    } else {
+                        Button {
                             onStartRegionSelection()
+                        } label: {
+                            Image(systemName: "crop")
+                                .font(.system(size: 10.5, weight: .semibold))
                         }
-                        Divider()
-                        Button(t("恢复全窗口", "Reset to Full Window")) {
-                            onResetFullWindow()
-                        }
-                    } label: {
-                        Label(t("已选区", "Region"), systemImage: "crop")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(state.selectedWindowID == nil)
+                        .accessibilityLabel(t("框选识别区域", "Select OCR region"))
+                        .help(t("默认识别全窗口；点击可在目标窗口上直接框选区域", "Drag-select a region on the target window"))
                     }
-                    .fixedSize()
-                    .help(t("已自定义识别区域（随窗口缩放同步），点击查看或重置", "Custom region active (tracks resize)"))
-                } else {
-                    Button {
-                        onStartRegionSelection()
-                    } label: {
-                        Label(t("框选", "Area"), systemImage: "crop")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(state.selectedWindowID == nil)
-                    .help(t("默认识别全窗口；点击可在目标窗口上直接框选区域", "Defaults to full window; click to drag-select a region on the target window"))
+
+                    Toggle(t("自动", "Auto"), isOn: Binding(
+                        get: { state.autoWatch },
+                        set: { onToggleAutoWatch($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .help(t("画面变化并稳定 600ms 后自动识别", "Auto-scans after the window stabilizes for 600ms"))
                 }
 
                 Button {
@@ -1282,57 +1659,88 @@ private struct SideBySideTranslatorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(state.isScanning)
-                .help(t("刷新：立即重新识别并翻译", "Refresh: re-scan & translate now"))
+                .accessibilityLabel(t("刷新并重新翻译", "Refresh and re-translate"))
+                .help(t("刷新：立即重新识别/翻译", "Refresh: re-scan & translate now"))
 
-                Toggle(t("自动", "Auto"), isOn: Binding(
-                    get: { state.autoWatch },
-                    set: { onToggleAutoWatch($0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .help(t("画面变化并稳定 600ms 后自动识别", "Auto-scans after the window stabilizes for 600ms"))
+                Button {
+                    onToggleClickThrough(!state.clickThroughEnabled)
+                } label: {
+                    Image(systemName: state.clickThroughEnabled ? "cursorarrow.rays" : "cursorarrow")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(state.clickThroughEnabled ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(t("切换鼠标穿透", "Toggle click-through"))
+                .accessibilityAddTraits(state.clickThroughEnabled ? .isSelected : [])
+                .help(t("鼠标穿透（悬停顶部工具栏自动恢复可点击）", "Click-through overlay (hover top bar to interact)"))
+
+                Button {
+                    onToggleHistory()
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(state.showHistory ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(t("查看对白历史", "Toggle dialogue history"))
+                .accessibilityAddTraits(state.showHistory ? .isSelected : [])
+                .help(t("对白历史记录（\(state.historyEntries.count)）", "Dialogue history (\(state.historyEntries.count))"))
 
                 Menu {
                     Menu(t("识别语言", "Source Language")) {
-                        ForEach(OCRLanguagePreset.allCases) { preset in
-                            let active = state.preset == preset
-                            Button((active ? "✓  " : "    ") + preset.localizedDisplayName(lang)) {
-                                onChangePreset(preset)
+                        Picker("", selection: Binding(
+                            get: { state.preset },
+                            set: { onChangePreset($0) }
+                        )) {
+                            ForEach(OCRLanguagePreset.allCases) { preset in
+                                Text(preset.localizedDisplayName(lang)).tag(preset)
                             }
-                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     }
                     Menu(t("目标语言", "Target Language")) {
-                        ForEach(TranslationLanguageCode.targetCases) { target in
-                            let active = state.targetLanguage == target
-                            Button((active ? "✓  " : "    ") + target.localizedName(lang)) {
-                                onChangeTarget(target)
+                        Picker("", selection: Binding(
+                            get: { state.targetLanguage },
+                            set: { onChangeTarget($0) }
+                        )) {
+                            ForEach(TranslationLanguageCode.targetCases) { target in
+                                Text(target.localizedName(lang)).tag(target)
                             }
-                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     }
                     Menu(t("翻译引擎", "Translation Engine")) {
-                        ForEach(OnlineTranslationEngine.allCases) { eng in
-                            let active = state.engine == eng
-                            Button((active ? "✓  " : "    ") + eng.localizedTitle(lang)) {
-                                onChangeEngine(eng)
+                        Picker("", selection: Binding(
+                            get: { state.engine },
+                            set: { onChangeEngine($0) }
+                        )) {
+                            ForEach(OnlineTranslationEngine.allCases) { eng in
+                                Text(eng.localizedTitle(lang)).tag(eng)
                             }
-                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     }
                     Divider()
-                    Button((state.liveTranslationEnabled ? "✓  " : "    ") + t("自动翻译", "Auto-Translate")) {
-                        onToggleLiveTranslation(!state.liveTranslationEnabled)
-                    }
-                    Button((state.dockToGame ? "✓  " : "    ") + t("贴边跟随目标窗口", "Dock Beside Window")) {
-                        onToggleDock(!state.dockToGame)
-                    }
+                    Toggle(t("自动翻译", "Auto-Translate"), isOn: Binding(
+                        get: { state.liveTranslationEnabled },
+                        set: { onToggleLiveTranslation($0) }
+                    ))
+                    Toggle(t("贴边跟随目标窗口", "Dock Beside Window"), isOn: Binding(
+                        get: { state.dockToGame },
+                        set: { onToggleDock($0) }
+                    ))
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 11, weight: .medium))
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .accessibilityLabel(t("语言与引擎菜单", "Language and engine menu"))
                 .help(t("语言、引擎与贴边设置", "Language, engine & docking options"))
 
                 Button {
@@ -1344,10 +1752,23 @@ private struct SideBySideTranslatorView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 2)
+                .accessibilityLabel(t("关闭实时翻译窗", "Close Live Translator"))
                 .help(t("关闭实时翻译窗 (⇧⌘T)", "Close Live Translator (⇧⌘T)"))
             }
 
-            if !state.hasScreenPermission {
+            // Native segmented input source switcher (OCR / Engine Hook / Clipboard)
+            Picker("", selection: Binding(
+                get: { state.inputMode },
+                set: { onChangeInputMode($0) }
+            )) {
+                ForEach(LiveInputSourceMode.allCases) { mode in
+                    Text(mode.localizedTitle(lang)).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if state.inputMode == .windowOCR && !state.hasScreenPermission {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.shield.fill")
                         .foregroundStyle(.orange)
@@ -1355,158 +1776,20 @@ private struct SideBySideTranslatorView: View {
                         .font(.caption2)
                         .lineLimit(1)
                     Spacer()
-                    Button(t("开启", "Grant")) {
-                        onRequestPermission()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
+                    Button(t("开启", "Grant")) { onRequestPermission() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
 
-            // Box 1: Original Text
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text(t("原文", "ORIGINAL"))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                    if !state.lastOCRBadge.isEmpty {
-                        Text(state.lastOCRBadge)
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                    }
-                    Spacer()
-                    Button {
-                        onCopyText(state.recognizedText, t("原文", "original"))
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .disabled(state.recognizedText.isEmpty)
-                    .help(t("复制原文", "Copy original"))
-                }
-
-                ScrollView {
-                    if state.recognizedText.isEmpty {
-                        Text(t("选择窗口并点击右上角刷新，或开启「自动」...", "Pick a window and press Refresh, or enable Auto..."))
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text(state.recognizedText)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary.opacity(0.90))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .frame(maxHeight: .infinity)
+            if state.showHistory {
+                historyDrawerView
+            } else {
+                liveTranslationBoxes
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 82, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            // Box 2: Translated Text
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text(t("译文", "TRANSLATED"))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                    if !state.lastTranslationBadge.isEmpty {
-                        Text(state.lastTranslationBadge)
-                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    Spacer()
-                    Button {
-                        onCopyText(state.translatedText, t("译文", "translation"))
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .disabled(state.translatedText.isEmpty)
-                    .help(t("复制译文", "Copy translation"))
-                }
-
-                ScrollView {
-                    if state.isTranslating {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(t("正在翻译...", "Translating..."))
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if !state.translationError.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(state.translationError)
-                                .font(.callout)
-                                .foregroundStyle(.red)
-                                .textSelection(.enabled)
-                            HStack(spacing: 6) {
-                                Button(t("重试", "Retry")) {
-                                    onRefreshScan()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.mini)
-
-                                if state.needsApplePackPrompt {
-                                    Button {
-                                        onRequestApplePack()
-                                    } label: {
-                                        if state.isPreparingApplePack {
-                                            ProgressView().controlSize(.mini)
-                                        } else {
-                                            Text(t("启用语言包", "Enable Pack"))
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                    .disabled(state.isPreparingApplePack)
-
-                                    Button(t("系统设置 ↗", "Settings ↗")) {
-                                        if let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
-                                            NSWorkspace.shared.open(url)
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if !state.translationHint.isEmpty {
-                        Text(state.translationHint)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if state.translatedText.isEmpty {
-                        Text(t("译文将实时显示在此处...", "Translated text appears here..."))
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text(state.translatedText)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .frame(maxHeight: .infinity)
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 96, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             if !state.statusText.isEmpty {
                 Text(state.statusText)
@@ -1532,9 +1815,7 @@ private struct SideBySideTranslatorView: View {
             case .prepareOnly:
                 do {
                     try await session.prepareTranslation()
-                    await MainActor.run {
-                        onApplePackPrepared()
-                    }
+                    await MainActor.run { onApplePackPrepared() }
                 } catch {
                     let detail = error.localizedDescription
                     await MainActor.run {
@@ -1549,9 +1830,7 @@ private struct SideBySideTranslatorView: View {
                 do {
                     let response = try await session.translate(text)
                     let elapsedMs = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded()))
-                    await MainActor.run {
-                        onAppleTranslationCompleted(response.targetText, elapsedMs)
-                    }
+                    await MainActor.run { onAppleTranslationCompleted(response.targetText, elapsedMs) }
                 } catch {
                     let detail = error.localizedDescription
                     await MainActor.run {
@@ -1560,6 +1839,370 @@ private struct SideBySideTranslatorView: View {
                             : L10n.t("Apple 语言包尚未安装", "Apple language pack not installed", state.language)
                         onAppleTranslationFailed("\(prefix)（\(detail)），" + L10n.t("请点「启用语言包」或「系统设置 ↗」。", "click Enable Pack or System Settings ↗.", state.language))
                     }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var liveTranslationBoxes: some View {
+        // Box 1: Original Text (+ optional speaker, interactive word lookup + furigana, TTS)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(t("原文", "ORIGINAL"))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                if !state.speakerName.isEmpty {
+                    Text(state.speakerName)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(Color.primary.opacity(0.10), in: Capsule())
+                        .lineLimit(1)
+                }
+                if !state.lastOCRBadge.isEmpty {
+                    Text(state.lastOCRBadge)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                if state.enableInteractiveWordLookup {
+                    Button {
+                        onToggleWordLookupMode()
+                    } label: {
+                        Image(systemName: "character.book.closed")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(state.wordLookupMode ? Color.accentColor : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.recognizedText.isEmpty)
+                    .accessibilityLabel(t("点词查词与注音", "Word lookup and furigana"))
+                    .accessibilityAddTraits(state.wordLookupMode ? .isSelected : [])
+                    .help(t("点词查词 / 日语假名注音（复用系统词典）", "Interactive word lookup & furigana (macOS Dictionary)"))
+                }
+                Button {
+                    onSpeakOriginal()
+                } label: {
+                    Image(systemName: state.isSpeaking ? "stop.circle" : "speaker.wave.2")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(state.recognizedText.isEmpty)
+                .accessibilityLabel(t("朗读原文", "Speak original"))
+                .help(t("系统语音朗读原文", "Speak original via macOS TTS"))
+
+                Button {
+                    onCopyText(state.recognizedText, t("原文", "original"))
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(state.recognizedText.isEmpty)
+                .accessibilityLabel(t("复制原文", "Copy original"))
+                .help(t("复制原文", "Copy original"))
+            }
+
+            ScrollView {
+                if state.recognizedText.isEmpty {
+                    Text(placeholderForMode)
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if state.wordLookupMode && !state.analyzedTokens.isEmpty {
+                    TokenWrapView(tokens: state.analyzedTokens, selectedWord: state.selectedWord, onSelect: onSelectToken)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(state.recognizedText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary.opacity(0.90))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxHeight: .infinity)
+
+            if state.wordLookupMode && !state.selectedWord.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.selectedWord)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(state.selectedWordDefinition)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        if let encoded = state.selectedWord.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                           let url = URL(string: "dict://\(encoded)") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Text(t("词典 ↗", "Dict ↗"))
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(7)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, minHeight: 84, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+        // Box 2: Primary + Optional Secondary Translated Text
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(t("译文", "TRANSLATED"))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.accentColor)
+                if !state.lastTranslationBadge.isEmpty {
+                    Text(state.lastTranslationBadge)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                }
+                Spacer()
+                Button {
+                    onSpeakTranslation()
+                } label: {
+                    Image(systemName: state.isSpeaking ? "stop.circle" : "speaker.wave.2")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(state.translatedText.isEmpty)
+                .accessibilityLabel(t("朗读译文", "Speak translation"))
+                .help(t("系统语音朗读译文", "Speak translation via macOS TTS"))
+
+                Button {
+                    onCopyText(state.translatedText, t("译文", "translation"))
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(state.translatedText.isEmpty)
+                .accessibilityLabel(t("复制译文", "Copy translation"))
+                .help(t("复制译文", "Copy translation"))
+            }
+
+            ScrollView {
+                if state.isTranslating {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(t("正在翻译...", "Translating..."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else if !state.translationError.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(state.translationError)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Button(t("重试", "Retry")) { onRefreshScan() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.mini)
+
+                            if state.needsApplePackPrompt {
+                                Button {
+                                    onRequestApplePack()
+                                } label: {
+                                    if state.isPreparingApplePack {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Text(t("启用语言包", "Enable Pack"))
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .disabled(state.isPreparingApplePack)
+
+                                Button(t("系统设置 ↗", "Settings ↗")) {
+                                    if let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
+                                        NSWorkspace.shared.open(url)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else if !state.translationHint.isEmpty {
+                    Text(state.translationHint)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if state.translatedText.isEmpty {
+                    Text(t("译文将实时显示在此处...", "Translated text appears here..."))
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(state.translatedText)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if !state.secondaryTranslatedText.isEmpty {
+                            Divider().opacity(0.35)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(state.secondaryEngineBadge)
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Text(state.secondaryTranslatedText)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var placeholderForMode: String {
+        switch state.inputMode {
+        case .windowOCR:
+            return t("选择窗口并点击右上角刷新，或开启「自动」...", "Pick a window and press Refresh, or enable Auto...")
+        case .engineHook:
+            return t("启动 RPG Maker MV/MZ (WKWebView) 或 mkxp-z 游戏后，台词将免 OCR 实时直出到此处...", "Launch an RPG Maker MV/MZ (WKWebView) or mkxp-z game to stream live dialogue here...")
+        case .clipboard:
+            return t("复制任意游戏台词（⌘C），将自动清洗并翻译显示到此处...", "Copy any dialogue text (⌘C) to clean and translate automatically...")
+        }
+    }
+
+    @ViewBuilder
+    private var historyDrawerView: some View {
+        let query = state.historySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = state.historyEntries.filter { entry in
+            guard !query.isEmpty else { return true }
+            return entry.original.lowercased().contains(query)
+                || entry.translated.lowercased().contains(query)
+                || (entry.speaker?.lowercased().contains(query) ?? false)
+        }
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                TextField(t("搜索历史台词...", "Search history..."), text: $state.historySearchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+                Button(t("清空", "Clear")) { onClearHistory() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(state.historyEntries.isEmpty)
+            }
+
+            if filtered.isEmpty {
+                VStack {
+                    Spacer()
+                    Text(t("暂无对白历史", "No dialogue history yet"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(filtered) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    Text(item.sourceKind.localizedTitle(lang))
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    if let sp = item.speaker, !sp.isEmpty {
+                                        Text(sp)
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        onCopyText("\(item.original)\n\(item.translated)", t("条目", "entry"))
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 9.5))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                }
+                                Text(item.original)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                Text(item.translated)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct TokenWrapView: View {
+    let tokens: [AnalyzedToken]
+    let selectedWord: String
+    let onSelect: (AnalyzedToken) -> Void
+
+    var body: some View {
+        // Lightweight multi-line token grid with optional Japanese Furigana above Kanji
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 26), alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(tokens) { token in
+                if token.isWord {
+                    Button {
+                        onSelect(token)
+                    } label: {
+                        VStack(spacing: 0) {
+                            if let reading = token.reading {
+                                Text(reading)
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Text(token.text)
+                                .font(.system(size: 13, weight: selectedWord == token.text ? .bold : .regular))
+                                .foregroundStyle(selectedWord == token.text ? Color.accentColor : .primary)
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.vertical, 1)
+                        .background(
+                            selectedWord == token.text ? Color.accentColor.opacity(0.18) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 4)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(token.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
                 }
             }
         }

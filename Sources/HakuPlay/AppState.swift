@@ -278,8 +278,12 @@ public final class AppState {
     private let archiveExtractor = SmartArchiveExtractor()
     private let launcher: RuntimeLauncher
     public let sharedMToolDictionary = MToolDictionary()
+    public let glossaryStore = GameGlossaryStore()
+    public let translationCache = PersistentTranslationCache()
+    public var translationCacheCount: Int = 0
 
     private var webControllers: [UUID: WebGameWindowController] = [:]
+    private var dialogueTailers: [UUID: LiveDialogueFileTailer] = [:]
     private var ocrController: OCROverlayWindowController?
     private var dxmtInstallTask: Task<Void, Never>?
     private var directDownloadTask: Task<Void, Never>?
@@ -1216,6 +1220,11 @@ public final class AppState {
                             session?.appendLog(line)
                         }
                     },
+                    onLiveDialogue: { [weak self] event in
+                        Task { @MainActor [weak self] in
+                            self?.ocrController?.ingestLiveDialogue(event)
+                        }
+                    },
                     onWindowClosed: { [weak self] elapsed in
                         Task { @MainActor [weak self] in
                             guard let self else { return }
@@ -1309,6 +1318,9 @@ public final class AppState {
                 try session.startProcess(plan: plan) { [weak self] elapsed in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
+                        if let tailer = self.dialogueTailers.removeValue(forKey: sessionID) {
+                            tailer.stop()
+                        }
                         self.syncTelemetrySessions()
                         self.onSessionsChanged?()
                         self.onMenuBarPinsChanged?()
@@ -1338,6 +1350,18 @@ public final class AppState {
                     }
                 }
                 syncTelemetrySessions()
+                if let logURL = plan.liveDialogueLogURL {
+                    let tailer = LiveDialogueFileTailer(
+                        fileURL: logURL,
+                        gameID: game.id,
+                        gameTitle: game.displayTitle,
+                        engineLabel: plan.backend.shortBadgeName
+                    ) { [weak self] event in
+                        self?.ocrController?.ingestLiveDialogue(event)
+                    }
+                    tailer.start()
+                    dialogueTailers[sessionID] = tailer
+                }
             } catch {
                 controlChannel?.closeAndCleanup()
                 session.controlChannel = nil
@@ -1539,11 +1563,23 @@ public final class AppState {
         NSWorkspace.shared.activateFileViewerSelecting([saveManager.runtimesRootURL])
     }
 
+    public func refreshTranslationCacheCount() async {
+        translationCacheCount = await translationCache.count()
+    }
+
+    public func clearTranslationCache() async {
+        await translationCache.clear()
+        translationCacheCount = 0
+        showToast(t("已清空持久化翻译缓存", "Cleared persistent translation cache"))
+    }
+
     public func toggleOCROverlay(anchorWindow: NSWindow? = nil) {
         if ocrController == nil {
             ocrController = OCROverlayWindowController(
                 mtoolDictionary: sharedMToolDictionary,
                 translationSettings: translationSettings,
+                glossaryStore: glossaryStore,
+                persistentCache: translationCache,
                 language: settings.appLanguage,
                 activeGameWindowHintsProvider: { [weak self] in
                     self?.activeGameWindowHints() ?? ([], [])

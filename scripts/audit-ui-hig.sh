@@ -65,9 +65,9 @@ PY
 )
 if [[ -z "$NON_FALLBACK_OVERRIDE" ]]; then pass "AppearanceManager keeps native Assets.car Dock icon"; else fail "Unexpected NSApp.applicationIconImage override" "$NON_FALLBACK_OVERRIDE"; fi
 
-# 7. Zero fake space-padded menu checkmarks in HakuPlayApp.swift
-FAKE_CHECK=$(grep -nE '"\s*✓\s+"' Sources/HakuPlay/HakuPlayApp.swift 2>/dev/null || true)
-if [[ -z "$FAKE_CHECK" ]]; then pass "Zero space-padded fake checkmarks in HakuPlayApp menus"; else fail "Fake menu checkmark found" "$FAKE_CHECK"; fi
+# 7. Zero fake space-padded menu checkmarks in HakuPlayApp.swift and OCROverlayWindowController.swift
+FAKE_CHECK=$(grep -nE '"\s*✓\s+"' Sources/HakuPlay/HakuPlayApp.swift Sources/HakuOCR/OCROverlayWindowController.swift 2>/dev/null || true)
+if [[ -z "$FAKE_CHECK" ]]; then pass "Zero space-padded fake checkmarks in App/Translator menus"; else fail "Fake menu checkmark found" "$FAKE_CHECK"; fi
 
 # 8. Icon inset ratio check (standard macOS 76%-85%, matching Apple Books 80.5%)
 INSET_CHECK=$(swift -e '

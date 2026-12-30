@@ -213,9 +213,10 @@ struct Stage17RPGMakerTrainerTests {
         let cfgObj = try #require(JSONSerialization.jsonObject(with: cfgData) as? [String: Any])
         #expect((cfgObj["debugMode"] as? Bool) == true)
         let preloads = try #require(cfgObj["preloadScript"] as? [String])
-        #expect(preloads.count == 2)
+        #expect(preloads.count == 3)
         #expect(preloads[0].hasSuffix("playfolio_cheat.rb"))
         #expect(preloads[1] == customRB.standardizedFileURL.path)
+        #expect(preloads[2].hasSuffix("playfolio_dialogue_hook.rb"))
 
         // Verify real Ruby syntax AND runtime god_mode hp= hook behavior on generated F8 cheat menu script
         let rubyURL = URL(fileURLWithPath: "/usr/bin/ruby")
