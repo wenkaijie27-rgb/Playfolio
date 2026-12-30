@@ -230,22 +230,6 @@ struct SettingsSearchResultsView: View {
             }
             .fixedSize()
 
-        case .appIconStyle:
-            Menu {
-                ForEach(AppIconStyle.allCases) { style in
-                    let active = appState.settings.appIconStyle == style
-                    Button((active ? "✓  " : "    ") + style.localizedTitle(lang)) {
-                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换应用图标风格", titleEn: "Change App Icon Style", notifyInline: true) {
-                            appState.settings.appIconStyle = style
-                            appState.applyAppearanceAndHoverStyle()
-                        }
-                    }.accessibilityAddTraits(active ? .isSelected : [])
-                }
-            } label: {
-                Text(appState.settings.appIconStyle.localizedTitle(lang))
-            }
-            .fixedSize()
-
         case .buttonHoverStyle:
             Menu {
                 ForEach(ButtonHoverStyle.allCases) { style in

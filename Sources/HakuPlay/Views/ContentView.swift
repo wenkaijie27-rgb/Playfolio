@@ -87,7 +87,7 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 204, ideal: 224, max: 260)
             .safeAreaInset(edge: .top, spacing: 4) {
                 HStack(spacing: 10) {
-                    PlayfolioIcon(size: 34, style: appState.settings.appIconStyle)
+                    PlayfolioIcon(size: 34)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(PlayfolioBrand.name)
                             .font(.headline.weight(.bold))
@@ -276,11 +276,11 @@ struct ContentView: View {
                 }
             }
         }
-        .alert("Notice", isPresented: Binding(
+        .alert(appState.t("提示", "Notice"), isPresented: Binding(
             get: { appState.bannerError != nil },
             set: { if !$0 { appState.bannerError = nil } }
         )) {
-            Button("OK", role: .cancel) { appState.bannerError = nil }
+            Button(appState.t("好", "OK"), role: .cancel) { appState.bannerError = nil }
         } message: {
             Text(appState.bannerError ?? "")
         }
@@ -332,11 +332,6 @@ struct ContentView: View {
                         in: Capsule()
                     )
                     .foregroundStyle(badgeAccent ? .orange : (isSelected ? .primary : .secondary))
-            }
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.primary)
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])

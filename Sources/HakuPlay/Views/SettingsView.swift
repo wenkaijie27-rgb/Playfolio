@@ -212,11 +212,6 @@ struct SettingsView: View {
                     .background(Color.orange.opacity(0.22), in: Capsule())
                     .foregroundStyle(.orange)
             }
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.primary)
-            }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
@@ -386,135 +381,54 @@ struct SettingsView: View {
             }
             .id("section-language")
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingRowLabel(
-                    t("外观模式", "Appearance Mode"),
-                    hint: t("跟随系统或强制浅色/深色。浅色与深色模式均适配 macOS 27.3 液态玻璃对比度。", "Follow macOS or force Light/Dark with tuned Liquid Glass contrast.")
-                )
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(AppAppearanceMode.allCases) { mode in
-                        let isSelected = appState.settings.appAppearanceMode == mode
-                        Button {
-                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换外观模式", titleEn: "Change Appearance Mode") {
-                                appState.settings.appAppearanceMode = mode
-                                appState.applyAppearanceAndHoverStyle()
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.caption)
-                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                Image(systemName: mode.systemImage)
-                                    .font(.caption2)
-                                Text(mode.localizedTitle(lang))
-                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.09), lineWidth: 1)
-                            )
+            LabeledContent {
+                Picker("", selection: Binding(
+                    get: { appState.settings.appAppearanceMode },
+                    set: { mode in
+                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换外观模式", titleEn: "Change Appearance Mode") {
+                            appState.settings.appAppearanceMode = mode
+                            appState.applyAppearanceAndHoverStyle()
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
+                    }
+                )) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        Text(mode.localizedTitle(lang)).tag(mode)
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 260)
+            } label: {
+                SettingRowLabel(
+                    t("外观模式", "Appearance Mode"),
+                    hint: t("跟随系统或强制浅色/深色。应用图标外观（默认/深色/透明/着色）由「系统设置 → 外观」统一控制。", "Follow macOS or force Light/Dark. App icon appearances (Default/Dark/Clear/Tinted) are managed natively in System Settings → Appearance.")
+                )
             }
             .id("section-appearance")
 
-            VStack(alignment: .leading, spacing: 8) {
+            LabeledContent {
+                Picker("", selection: Binding(
+                    get: { appState.settings.buttonHoverStyle },
+                    set: { style in
+                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换按钮悬停动效", titleEn: "Change Hover Style") {
+                            appState.settings.buttonHoverStyle = style
+                            appState.applyAppearanceAndHoverStyle()
+                        }
+                    }
+                )) {
+                    ForEach(ButtonHoverStyle.allCases) { style in
+                        Text(style.localizedTitle(lang)).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 320)
+            } label: {
                 SettingRowLabel(
                     t("按钮悬停动效", "Button Hover Style"),
                     hint: t("仅应用于独立动作按钮磁贴；多控件游戏卡片与列表保持静止稳定。", "Applies only to single-action button tiles; game cards and lists remain steady.")
                 )
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(ButtonHoverStyle.allCases) { style in
-                        let isSelected = appState.settings.buttonHoverStyle == style
-                        Button {
-                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换按钮悬停动效", titleEn: "Change Hover Style") {
-                                appState.settings.buttonHoverStyle = style
-                                appState.applyAppearanceAndHoverStyle()
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.caption)
-                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                Text(style.localizedTitle(lang))
-                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.09), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
-                    }
-                }
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-                SettingRowLabel(
-                    t("应用图标风格", "App Icon Style"),
-                    hint: t("选择「跟随系统」时，macOS 26/27 将通过原生 Assets.car 自动呈现 6 态液态玻璃图标（默认/深色/透明/着色）。手动指定后将立即同步至程序坞与应用内图标。", "System mode uses macOS 26/27 native 6-state Liquid Glass (Assets.car). Picking a manual variant updates both the Dock and in-app icon immediately.")
-                )
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(AppIconStyle.allCases) { style in
-                        let isSelected = appState.settings.appIconStyle == style
-                        Button {
-                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换应用图标风格", titleEn: "Change App Icon Style") {
-                                appState.settings.appIconStyle = style
-                                appState.applyAppearanceAndHoverStyle()
-                            }
-                        } label: {
-                            VStack(spacing: 5) {
-                                PlayfolioIcon(size: 38, style: style)
-                                HStack(spacing: 4) {
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                    Text(style.localizedTitle(lang))
-                                        .font(.caption2.weight(isSelected ? .semibold : .medium))
-                                        .lineLimit(1)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 7)
-                            .background(
-                                isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.045),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
-                    }
-                }
-            }
-            .id("section-icon-style")
         }
 
         Section(t("窗口与常驻", "Window & Resident")) {

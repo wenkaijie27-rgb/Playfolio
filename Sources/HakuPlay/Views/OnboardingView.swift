@@ -137,7 +137,7 @@ struct OnboardingView: View {
     private var headerSection: some View {
         HStack(spacing: 14) {
             if vm.step == .welcome {
-                PlayfolioIcon(size: 64, style: appState.settings.appIconStyle)
+                PlayfolioIcon(size: 64)
             } else {
                 Image(systemName: vm.step.symbolName)
                     .font(.system(size: 22, weight: .bold))
@@ -231,7 +231,7 @@ struct OnboardingView: View {
                     badge: "Tier 2",
                     tint: .teal,
                     title: t("模块化运行环境 (Ren'Py SDK & NW.js)", "Modular Runtimes (Ren'Py SDK & NW.js)"),
-                    detail: t("完整支持 Ren'Py 视觉小说 SDK 与 NW.js 桌面回退，统一收纳于 Application Support/HakuPlay/Runtimes，支持版本巡检与安全卸载。", "Official Ren'Py SDK & NW.js managed cleanly with update checks, Finder reveal, and Trash uninstall.")
+                    detail: t("完整支持 Ren'Py 视觉小说 SDK 与 NW.js 桌面回退，统一收纳于独立受管目录，支持版本巡检与安全卸载。", "Official Ren'Py SDK & NW.js managed cleanly in an isolated runtime directory with update checks, Finder reveal, and Trash uninstall.")
                 )
                 tierRow(
                     badge: "Tier 3",

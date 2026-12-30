@@ -445,7 +445,7 @@ public final class AppState {
     }
 
     public func applyAppearanceAndHoverStyle() {
-        AppearanceManager.apply(settings.appAppearanceMode, iconStyle: settings.appIconStyle)
+        AppearanceManager.apply(settings.appAppearanceMode)
         parallaxStore.hoverStyle = settings.buttonHoverStyle
         appearancePreviewParallax.hoverStyle = settings.buttonHoverStyle
         ocrController?.updateAppearance(settings.appAppearanceMode.nsAppearance)
@@ -863,7 +863,7 @@ public final class AppState {
 
     public func pickAndImportFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Import Game Folder(s), .exe, or .swf"
+        panel.title = t("导入游戏文件夹、.exe 或 .swf", "Import Game Folder(s), .exe, or .swf")
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
@@ -884,7 +884,7 @@ public final class AppState {
 
     public func pickAndImportArchive() {
         let panel = NSOpenPanel()
-        panel.title = "Import Game Archive (Auto Shift-JIS/GBK Decoding)"
+        panel.title = t("导入游戏压缩包（自动识别 Shift-JIS/GBK 编码）", "Import Game Archive (Auto Shift-JIS/GBK Decoding)")
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
@@ -1511,7 +1511,7 @@ public final class AppState {
 
     public func locateRuntimeBinary(for backend: RuntimeBackend) {
         let panel = NSOpenPanel()
-        panel.title = "Locate \(backend.displayName) (.app or executable)"
+        panel.title = t("定位 \(backend.displayName)（.app 或可执行文件）", "Locate \(backend.displayName) (.app or executable)")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -1566,7 +1566,7 @@ public final class AppState {
 
     public func loadSharedMToolDictionary() {
         let panel = NSOpenPanel()
-        panel.title = "Load Global MTool ManualTransFile.json for OCR"
+        panel.title = t("加载全局 MTool ManualTransFile.json 词典", "Load Global MTool ManualTransFile.json for OCR")
         panel.allowedContentTypes = [.json]
         panel.canChooseDirectories = false
         FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in
@@ -1586,7 +1586,7 @@ public final class AppState {
 
     public func exportSharedMToolDictionary() {
         let panel = NSSavePanel()
-        panel.title = "Export Shared MTool ManualTransFile.json"
+        panel.title = t("导出共享 MTool ManualTransFile.json 词典", "Export Shared MTool ManualTransFile.json")
         panel.nameFieldStringValue = "ManualTransFile.json"
         panel.allowedContentTypes = [.json]
         FilePanelPresenter.presentSave(panel) { [weak self] response, url in
@@ -2305,7 +2305,7 @@ public final class AppState {
 
     public func mergeSharedMToolDictionary() {
         let panel = NSOpenPanel()
-        panel.title = "Merge Community / Patch ManualTransFile.json"
+        panel.title = t("合并社区或补丁 ManualTransFile.json 词典", "Merge Community / Patch ManualTransFile.json")
         panel.allowedContentTypes = [.json]
         panel.canChooseDirectories = false
         FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in

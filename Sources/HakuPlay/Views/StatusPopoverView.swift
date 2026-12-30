@@ -203,7 +203,7 @@ struct StatusPopoverView: View {
     private func headerRow(isCompact: Bool) -> some View {
         let runningCount = appState.activeSessions.filter(\.isRunning).count
         return HStack(spacing: 10) {
-            PlayfolioIcon(size: 36, style: appState.settings.appIconStyle)
+            PlayfolioIcon(size: 36)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(PlayfolioBrand.name)

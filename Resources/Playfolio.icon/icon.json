@@ -44,12 +44,58 @@
         {
           "image-name": "VanillaDetail.svg",
           "name": "VanillaDetail",
-          "glass": false
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "image-name": "VanillaDetailDark.svg",
+          "name": "VanillaDetailDark",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
         },
         {
           "image-name": "Vanilla.svg",
           "name": "Vanilla",
-          "glass": true
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "image-name": "VanillaDark.svg",
+          "name": "VanillaDark",
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
         }
       ],
       "shadow": {
@@ -73,7 +119,30 @@
         {
           "image-name": "Coral.svg",
           "name": "Coral",
-          "glass": true
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "image-name": "CoralDark.svg",
+          "name": "CoralDark",
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
         }
       ],
       "shadow": {
@@ -97,7 +166,30 @@
         {
           "image-name": "Honey.svg",
           "name": "Honey",
-          "glass": true
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "image-name": "HoneyDark.svg",
+          "name": "HoneyDark",
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
         }
       ],
       "shadow": {

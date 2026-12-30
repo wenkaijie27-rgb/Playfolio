@@ -69,38 +69,19 @@ struct AITranslationStudioView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top pill switcher with visible checkmark indicators
-            HStack(spacing: 8) {
-                ForEach(AIStudioTab.allCases) { tab in
-                    let isSelected = appState.selectedAIStudioTab == tab
-                    Button {
-                        appState.selectedAIStudioTab = tab
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.caption)
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                            Image(systemName: tab.systemImage)
-                                .font(.caption)
-                            Text(tab.localizedTitle(lang))
-                                .font(.callout.weight(isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.09), lineWidth: 1)
-                        )
+            // Native macOS segmented tab switcher
+            HStack(spacing: 12) {
+                Picker("", selection: Binding(
+                    get: { appState.selectedAIStudioTab },
+                    set: { appState.selectedAIStudioTab = $0 }
+                )) {
+                    ForEach(AIStudioTab.allCases) { tab in
+                        Text(tab.localizedTitle(lang)).tag(tab)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 460)
 
                 Spacer(minLength: 8)
 

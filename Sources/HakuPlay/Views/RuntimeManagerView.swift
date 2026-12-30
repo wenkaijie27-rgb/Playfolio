@@ -56,7 +56,7 @@ struct RuntimeManagerView: View {
                         }
                     }
 
-                    Text(appState.t("外置开源引擎统一安装至 ~/Library/Application Support/HakuPlay/Runtimes/ 并以独立子进程隔离运行。", "External GPL/LGPL engines install into ~/Library/Application Support/HakuPlay/Runtimes/ and run as isolated child processes."))
+                    Text(appState.t("外置开源引擎统一安装至独立受管目录，并以独立子进程隔离运行。", "External GPL/LGPL engines install into an isolated managed directory and run as separate child processes."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -176,7 +176,7 @@ struct RuntimeManagerView: View {
                 dialogModel.confirmingPrefixReset = false
             }
         } message: {
-            Text(appState.t("将清理共享容器目录 (~/Library/Application Support/HakuPlay/WinePrefixes/default) 并停止 wineserver，不会删除你的游戏原文件。", "Deletes the shared Wine container (~Library/Application Support/HakuPlay/WinePrefixes/default) and stops wineserver. Your imported game folders are untouched."))
+            Text(appState.t("将清理默认共享兼容容器并停止 wineserver，不会删除你的游戏原文件。", "Deletes the default shared Wine container and stops wineserver. Your imported game folders are untouched."))
         }
         .confirmationDialog(
             appState.t("卸载 \(dialogModel.pendingTarget?.descriptor.name ?? "运行时")？", "Uninstall \(dialogModel.pendingTarget?.descriptor.name ?? "Runtime")?"),
@@ -205,7 +205,7 @@ struct RuntimeManagerView: View {
             }
         } message: {
             if let target = dialogModel.pendingTarget {
-                Text(appState.t("将清理受管目录 ~/Library/Application Support/HakuPlay/Runtimes/\(target.descriptor.id.rawValue)/ 并释放 \(RuntimeStorageManager.formatBytes(target.diskSizeBytes))，不会影响任何游戏与存档。", "This removes the managed copy at ~/Library/Application Support/HakuPlay/Runtimes/\(target.descriptor.id.rawValue)/ and reclaims \(RuntimeStorageManager.formatBytes(target.diskSizeBytes)). Game files and saves are untouched."))
+                Text(appState.t("将清理「\(target.descriptor.name)」受管副本并释放 \(RuntimeStorageManager.formatBytes(target.diskSizeBytes))，不会影响任何游戏与存档。", "This removes the managed copy of \(target.descriptor.name) and reclaims \(RuntimeStorageManager.formatBytes(target.diskSizeBytes)). Game files and saves are untouched."))
             }
         }
     }
@@ -546,13 +546,13 @@ private struct MicroWineContainerCard: View {
                 if wineInstalled {
                     let has32on64 = wineStatus.hasWine32on64
                     if wineStatus.wineRuntimeBroken {
-                        Text("Missing dylibs · Reinstall Required")
+                        Text(appState.t("缺少动态库 · 需重新安装", "Missing dylibs · Reinstall Required"))
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Color.red.opacity(0.20), in: Capsule())
                             .foregroundStyle(.red)
-                        Button("Repair / Reinstall") {
+                        Button(appState.t("修复 / 重装", "Repair / Reinstall")) {
                             appState.installRuntime(.microWine)
                         }
                         .buttonStyle(.borderedProminent)
@@ -575,7 +575,7 @@ private struct MicroWineContainerCard: View {
                         .background((hw.isRosettaInstalled ? Color.green : Color.orange).opacity(0.18), in: Capsule())
                         .foregroundStyle(hw.isRosettaInstalled ? .green : .orange)
                 } else {
-                    Text("Native x86_64")
+                    Text(appState.t("原生 x86_64", "Native x86_64"))
                         .font(.system(size: 10, weight: .bold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)

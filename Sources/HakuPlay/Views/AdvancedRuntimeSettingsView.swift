@@ -82,7 +82,7 @@ struct AdvancedRuntimeSettingsView: View {
                 )
             }
 
-            // Runtime pill selector with visible selection marker
+            // Runtime tab selector (clean HIG selection without radio/checkmark noise)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(AdvancedEngineSelection.allCases) { item in
@@ -90,24 +90,19 @@ struct AdvancedRuntimeSettingsView: View {
                         Button {
                             ui.selected = item
                         } label: {
-                            HStack(spacing: 5) {
-                                if selected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 10))
-                                }
-                                Text(item.label)
-                                    .font(.caption.weight(selected ? .semibold : .medium))
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(height: 28)
-                            .foregroundStyle(selected ? .black : .primary)
-                            .background(
-                                selected ? Color.accentColor : Color.primary.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
+                            Text(item.label)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
+                                .foregroundStyle(selected ? .black : .primary)
+                                .background(
+                                    selected ? Color.accentColor : Color.primary.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityValue(selected ? t("已选中", "Selected") : "")
                     }
                 }
             }

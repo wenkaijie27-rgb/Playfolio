@@ -164,3 +164,12 @@
 - [x] **等高卡片对齐**：[LibraryView.swift](file:///Users/wenkaijie/HY/Sources/HakuPlay/Views/LibraryView.swift) 统一 `GameCardView` 底边锚定与 `.frame(maxHeight: .infinity, alignment: .top)`。
 - [x] **底部安全区避让与已退出会话清理**：[ContentView.swift](file:///Users/wenkaijie/HY/Sources/HakuPlay/Views/ContentView.swift) 使用 `.safeAreaInset(edge: .bottom)` 隔离底部悬浮会话胶囊，补充单条 `×` 关闭与批量 `Clear` 按钮。
 - [x] **内置 `Install Log` 面板**：[LogViewerSheet.swift](file:///Users/wenkaijie/HY/Sources/HakuPlay/Views/LogViewerSheet.swift) 新增内置深色只读 `InstallLogSheet`（支持刷新、复制、Finder 定位）。
+
+---
+
+## Stage 1 (2026-12-30 PST) — 官方 Apple HIG 文档库、图标重构与全站 UI/Bug 清理 (`0.9.8 build 41`)
+- [x] **官方 Apple macOS HIG 本地知识库与自动巡检**：新增 [scripts/sync-apple-hig.py](scripts/sync-apple-hig.py) 拉取 32/32 章 Apple 官方 macOS HIG Markdown（`383.8 KB`）至 [docs/apple-hig/INDEX.md](docs/apple-hig/INDEX.md)；新增 [scripts/audit-ui-hig.sh](scripts/audit-ui-hig.sh)（10/10 全绿，覆盖零 `@State`、零 `runModal`、零侧栏勾号、零硬编码英文弹窗、零 `applicationIconImage` 覆盖、图标 `79.7%` 边距与深色图标亮度差）；更新 [MAC_APP_CHANGE_GATE.md](MAC_APP_CHANGE_GATE.md)（E3 细化 + E8）与 [AGENTS.md](AGENTS.md)。
+- [x] **图标彻底修复（深色图层 + 标准边距 + 系统原生接管）**：新增 `VanillaDark.svg` / `VanillaDetailDark.svg` / `CoralDark.svg` / `HoneyDark.svg` 与 `hidden-specializations` 写入 [Resources/Playfolio.icon/icon.json](Resources/Playfolio.icon/icon.json)（`ictool` 实测 Default=224 / Dark=43）；重编 `79.7%` 安全边距 `AppIcon.icns` / `AppIconNight.icns` 与应用内 `Playfolio-Default.png` / `Playfolio-Dark.png`；彻底删除设置页多余的 6 态 `应用图标风格` 选择器与 `NSApp.applicationIconImage` 强制覆盖（完全交由 macOS 系统外观接管，保留旧备份向后兼容解码）。
+- [x] **全站 HIG 控件回归与硬编码清零**：移除主窗口与设置侧栏行尾 `✓`；`AITranslationStudioView`、`RPGMakerSaveEditorSheet`、`WebGameWindowController`（修改器 5 标签 + 倍率/物品/开关变量 4 组）与设置页外观/动效全面升级为原生 `.segmented` `Picker`；`AdvancedRuntimeSettingsView` 移除多余勾选图标；清零 `ContentView` Alert、8 处 `NSOpenPanel`/`NSSavePanel` 标题与 `RuntimeManagerView` 英文硬编码；修复 `HakuPlayApp.swift` `⌘4`/`⌘5` 顺序、改外观子菜单为原生 `.inline` `Picker`、补齐 `Help` 菜单与 `applicationDockMenu`。
+- [x] **验证与打包**：`./scripts/audit-ui-hig.sh` 10/10 PASS；`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` **30 套件 / 193 项单测全过（`1.731s`）**；规范包 `dist/Playfolio Lite.app`（`0.9.8 / 41`, `31M`, `CODESIGN_STRICT_OK`, `lsregister -f`）已重建校验；`dist/Playfolio.app` 因 PID `43325` 运行中未覆盖；`Resources/Assets.car` 待推送触发云端 `compile-icon.yml` 重编。
+

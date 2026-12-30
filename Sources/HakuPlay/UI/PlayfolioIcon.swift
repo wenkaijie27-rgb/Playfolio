@@ -1,5 +1,4 @@
 import AppKit
-import HakuCore
 import SwiftUI
 
 @MainActor
@@ -32,17 +31,11 @@ enum PlayfolioIconLoader {
 struct PlayfolioIcon: View {
     @Environment(\.colorScheme) private var scheme
     let size: CGFloat
-    var style: AppIconStyle = .system
 
     var body: some View {
-        let resolved: NSImage? = {
-            if let overrideName = style.resourceImageName {
-                return PlayfolioIconLoader.load(named: overrideName)
-            }
-            let isDark = (scheme == .dark)
-            return PlayfolioIconLoader.load(named: isDark ? "Playfolio-Dark" : "Playfolio-Default")
-                ?? PlayfolioIconLoader.loadFallbackICNS(dark: isDark)
-        }()
+        let isDark = (scheme == .dark)
+        let resolved: NSImage? = PlayfolioIconLoader.load(named: isDark ? "Playfolio-Dark" : "Playfolio-Default")
+            ?? PlayfolioIconLoader.loadFallbackICNS(dark: isDark)
         Image(nsImage: resolved ?? NSApp.applicationIconImage)
             .resizable().interpolation(.high).scaledToFit()
             .frame(width: size, height: size)

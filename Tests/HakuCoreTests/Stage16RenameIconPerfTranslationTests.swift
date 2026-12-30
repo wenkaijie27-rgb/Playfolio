@@ -4,9 +4,9 @@ import Testing
 
 @Suite("Phase 16 Batch 1 — Rename, AppIconStyle, Multi-Endpoint Google & Microsoft Translate")
 struct Stage16RenameIconPerfTranslationTests {
-    @Test("AppIconStyle persists in AppSettings, round-trips via backup, resets cleanly, and is searchable")
+    @Test("Legacy appIconStyle field decodes gracefully while icon selection is delegated to macOS")
     @MainActor
-    func testAppIconStyleD1Sync() throws {
+    func testLegacyAppIconStyleBackupDecodesGracefully() throws {
         let suite = "HakuPlay.Stage16.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -16,31 +16,58 @@ struct Stage16RenameIconPerfTranslationTests {
         settings.appIconStyle = .clearDark
         settings.flushPersistence()
 
-        let reloaded = AppSettings(defaults: defaults, persistenceDebounceSeconds: 0)
-        #expect(reloaded.appIconStyle == .clearDark)
-
         var tl = TranslationSettings()
-        let backup = try settings.exportBackupData(edition: "Apple Silicon", appVersion: "0.9.7", translationSettings: tl)
+        let backup = try settings.exportBackupData(edition: "Apple Silicon", appVersion: "0.9.8", translationSettings: tl)
 
         let suite2 = "HakuPlay.Stage16.Restore.\(UUID().uuidString)"
         let defaults2 = UserDefaults(suiteName: suite2)!
         defer { defaults2.removePersistentDomain(forName: suite2) }
         let restored = AppSettings(defaults: defaults2, persistenceDebounceSeconds: 0)
         _ = try restored.importBackupData(backup, translationSettings: &tl)
-        #expect(restored.appIconStyle == .clearDark)
 
         restored.resetGeneralCoreToDefaults(preservingOnboarding: true)
         #expect(restored.appIconStyle == .system)
 
-        // All 6 manual styles map to distinct resource PNG names
-        let names = AppIconStyle.allCases.compactMap(\.resourceImageName)
-        #expect(names.count == 6)
-        #expect(Set(names).count == 6)
+        // Settings search no longer exposes redundant 6-state icon override (managed by macOS System Settings)
+        let hits = SettingsSearchCatalog.search("app icon", includeAdvanced: true)
+        #expect(!hits.contains(where: { $0.titleEn == "App Icon Style" }))
+    }
 
-        // Searchable in both Chinese and English
-        #expect(SettingsSearchCatalog.search("图标", includeAdvanced: false).contains(where: { $0.id == .appIconStyle }))
-        #expect(SettingsSearchCatalog.search("liquid glass", includeAdvanced: false).contains(where: { $0.id == .appIconStyle }))
-        #expect(SettingsSearchCatalog.search("icon", includeAdvanced: false).contains(where: { $0.id == .appIconStyle }))
+    @Test("Stage 1 HIG fixes: local Apple HIG index, dark icon layers, clean sidebars, Help & Dock menu")
+    func testStage1HIGAndIconFixes() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+
+        // 1. Official Apple HIG local reference exists
+        let higIndex = try String(contentsOf: root.appendingPathComponent("docs/apple-hig/INDEX.md"), encoding: .utf8)
+        #expect(higIndex.contains("app-icons.md"))
+        #expect(higIndex.contains("sidebars.md"))
+        #expect(higIndex.contains("segmented-controls.md"))
+
+        // 2. Playfolio.icon defines genuine dark-mode hidden-specializations for cards
+        let iconJSON = try String(contentsOf: root.appendingPathComponent("Resources/Playfolio.icon/icon.json"), encoding: .utf8)
+        #expect(iconJSON.contains("VanillaDark.svg"))
+        #expect(iconJSON.contains("CoralDark.svg"))
+        #expect(iconJSON.contains("HoneyDark.svg"))
+        #expect(iconJSON.contains("hidden-specializations"))
+
+        // 3. Sidebars contain no trailing checkmark icon
+        let contentView = try String(contentsOf: root.appendingPathComponent("Sources/HakuPlay/Views/ContentView.swift"), encoding: .utf8)
+        if let idx = contentView.range(of: "func sidebarRow") {
+            let slice = String(contentView[idx.lowerBound...].prefix(1200))
+            #expect(!slice.contains("systemName: \"checkmark\""))
+        }
+        let settingsView = try String(contentsOf: root.appendingPathComponent("Sources/HakuPlay/Views/SettingsView.swift"), encoding: .utf8)
+        if let idx = settingsView.range(of: "func settingsSidebarRow") {
+            let slice = String(settingsView[idx.lowerBound...].prefix(1200))
+            #expect(!slice.contains("systemName: \"checkmark\""))
+        }
+
+        // 4. HakuPlayApp wires real Help menu, Dock menu, and native Picker appearance menu
+        let appSwift = try String(contentsOf: root.appendingPathComponent("Sources/HakuPlay/HakuPlayApp.swift"), encoding: .utf8)
+        #expect(appSwift.contains("CommandGroup(replacing: .help)"))
+        #expect(appSwift.contains("func applicationDockMenu"))
+        #expect(appSwift.contains(".pickerStyle(.inline)"))
+        #expect(!appSwift.contains("\"✓  \""))
     }
 
     @Test("GoogleWebTranslator parses clients5 shapes, encodes RFC 3986 form bodies, and chunks long text")

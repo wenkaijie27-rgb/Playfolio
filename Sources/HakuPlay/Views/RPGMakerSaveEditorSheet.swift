@@ -211,15 +211,20 @@ struct RPGMakerSaveEditorSheet: View {
 
                 if rpgMakerGames.count > 1 {
                     Menu {
-                        ForEach(rpgMakerGames) { item in
-                            let selected = item.id == model.game.id
-                            Button((selected ? "✓  " : "    ") + item.displayTitle) {
+                        Picker("", selection: Binding(
+                            get: { model.game.id },
+                            set: { newID in
+                                guard let item = rpgMakerGames.first(where: { $0.id == newID }) else { return }
                                 model.game = item
                                 model.selectedFileURL = nil
                                 model.refreshDiscovery(language: appState.lang)
                             }
-                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        )) {
+                            ForEach(rpgMakerGames) { item in
+                                Text(item.displayTitle).tag(item.id)
+                            }
                         }
+                        .labelsHidden()
                     } label: {
                         Label(t("切换游戏", "Switch Game"), systemImage: "arrow.left.arrow.right")
                             .font(.caption)
@@ -372,12 +377,15 @@ struct RPGMakerSaveEditorSheet: View {
                         }
                     }
 
-                    HStack(spacing: 6) {
-                        ForEach(SaveEditorTab.allCases) { tab in
-                            tabPill(title: tab.localizedTitle(appState.lang), selected: model.activeTab == tab) {
-                                model.activeTab = tab
+                    HStack(spacing: 10) {
+                        Picker("", selection: $model.activeTab) {
+                            ForEach(SaveEditorTab.allCases) { tab in
+                                Text(tab.localizedTitle(appState.lang)).tag(tab)
                             }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 340)
                         Spacer()
                         if model.activeTab != .overview {
                             Toggle(t("显示未命名", "Show Unnamed"), isOn: $model.showUnnamed)
@@ -632,26 +640,6 @@ struct RPGMakerSaveEditorSheet: View {
                 .font(.caption.monospacedDigit())
                 .frame(width: 64)
         }
-    }
-
-    @ViewBuilder
-    private func tabPill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 10))
-                Text(title)
-                    .font(.caption.weight(selected ? .semibold : .medium))
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .foregroundStyle(selected ? .primary : .secondary)
-            .background(selected ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(selected ? t("已选中", "Selected") : "")
     }
 
     private func pickCustomSaveFile() {

@@ -132,7 +132,7 @@ private struct EmptyLibraryDropView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                PlayfolioIcon(size: 112, style: appState.settings.appIconStyle)
+                PlayfolioIcon(size: 112)
 
                 VStack(spacing: 6) {
                     Text(appState.t("将游戏拖到这里，开始收藏", "Drop a game here to start your collection"))

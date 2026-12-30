@@ -117,6 +117,67 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let lang = appState.lang
+        let menu = NSMenu()
+        let libraryItem = NSMenuItem(
+            title: L10n.t("打开游戏库", "Open Library", lang),
+            action: #selector(dockOpenLibrary),
+            keyEquivalent: ""
+        )
+        libraryItem.target = self
+        menu.addItem(libraryItem)
+
+        let ocrTitle = appState.isOCROverlayVisible
+            ? L10n.t("隐藏实时翻译浮窗", "Hide Live Translator", lang)
+            : L10n.t("显示实时翻译浮窗", "Show Live Translator", lang)
+        let ocrItem = NSMenuItem(title: ocrTitle, action: #selector(dockToggleOCR), keyEquivalent: "")
+        ocrItem.target = self
+        menu.addItem(ocrItem)
+
+        let settingsItem = NSMenuItem(
+            title: L10n.t("设置...", "Settings...", lang),
+            action: #selector(dockOpenSettings),
+            keyEquivalent: ""
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        let running = appState.activeSessions.filter(\.isRunning)
+        if !running.isEmpty {
+            menu.addItem(.separator())
+            for session in running.prefix(6) {
+                let item = NSMenuItem(
+                    title: L10n.t("切到：\(session.game.displayTitle)", "Focus: \(session.game.displayTitle)", lang),
+                    action: #selector(dockFocusSession(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = session.id
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    @objc private func dockOpenLibrary() {
+        appState.showMainWindow(section: .allGames)
+    }
+
+    @objc private func dockToggleOCR() {
+        appState.toggleOCROverlay()
+    }
+
+    @objc private func dockOpenSettings() {
+        appState.openSettings(.general)
+    }
+
+    @objc private func dockFocusSession(_ sender: NSMenuItem) {
+        guard let sessionID = sender.representedObject as? UUID,
+              let session = appState.activeSessions.first(where: { $0.id == sessionID }) else { return }
+        appState.focusSession(session)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregisterAll()
         appState.localMCPServer.stop()
@@ -265,28 +326,34 @@ struct PlayfolioApp: App {
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
-                Button(t("AI 与翻译工作台", "AI & Translation")) {
-                    appState.showMainWindow(section: .aiStudio)
+                Button(t("运行时管理", "Runtime Manager")) {
+                    appState.showMainWindow(section: .runtimes)
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
-                Button(t("运行时管理", "Runtime Manager")) {
-                    appState.showMainWindow(section: .runtimes)
+                Button(t("AI 与翻译工作台", "AI & Translation")) {
+                    appState.showMainWindow(section: .aiStudio)
                 }
                 .keyboardShortcut("5", modifiers: [.command])
 
                 Divider()
 
                 Menu(t("外观模式", "Appearance")) {
-                    ForEach(AppAppearanceMode.allCases) { mode in
-                        let selected = appState.settings.appAppearanceMode == mode
-                        Button((selected ? "✓  " : "    ") + mode.localizedTitle(appState.lang)) {
+                    Picker(t("外观模式", "Appearance"), selection: Binding(
+                        get: { appState.settings.appAppearanceMode },
+                        set: { mode in
                             appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换外观模式", titleEn: "Change Appearance Mode") {
                                 appState.settings.appAppearanceMode = mode
                                 appState.applyAppearanceAndHoverStyle()
                             }
                         }
+                    )) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(mode.localizedTitle(appState.lang)).tag(mode)
+                        }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
             }
 
@@ -332,6 +399,29 @@ struct PlayfolioApp: App {
 
                 if let repoURL = URL(string: "https://github.com/\(appState.appUpdateManager.repositorySlug)/releases") {
                     Button(t("访问 GitHub 发布页...", "Open GitHub Releases...")) {
+                        NSWorkspace.shared.open(repoURL)
+                    }
+                }
+            }
+
+            CommandGroup(replacing: .help) {
+                Button(t("欢迎引导向导...", "Welcome Guide...")) {
+                    appState.showingOnboarding = true
+                    appState.showMainWindow()
+                }
+
+                Button(t("AI 排障助手...", "AI Troubleshooter...")) {
+                    appState.openAITroubleshooter()
+                }
+
+                Button(t("打开诊断日志目录", "Open Diagnostics Folder")) {
+                    appState.revealDiagnosticsFolderInFinder()
+                }
+
+                Divider()
+
+                if let repoURL = URL(string: "https://github.com/\(appState.appUpdateManager.repositorySlug)") {
+                    Button(t("Playfolio GitHub 文档与发布页...", "Playfolio GitHub Docs & Releases...")) {
                         NSWorkspace.shared.open(repoURL)
                     }
                 }

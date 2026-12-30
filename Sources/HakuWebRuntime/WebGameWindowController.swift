@@ -966,7 +966,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
 
     private func pickMToolDictionary() {
         let panel = NSOpenPanel()
-        panel.title = "Select MTool ManualTransFile.json"
+        panel.title = L10n.t("选择 MTool ManualTransFile.json", "Select MTool ManualTransFile.json", hudState.language)
         panel.allowedContentTypes = [.json]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -990,7 +990,7 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
 
     private func exportMissingMToolKeys() {
         let panel = NSSavePanel()
-        panel.title = "Export MTool ManualTransFile.json (with untranslated lines)"
+        panel.title = L10n.t("导出 MTool ManualTransFile.json（含未翻译条目）", "Export MTool ManualTransFile.json (with untranslated lines)", hudState.language)
         panel.nameFieldStringValue = "ManualTransFile.json"
         panel.allowedContentTypes = [.json]
         presentFilePanel(panel) { [weak self] response in
@@ -1483,18 +1483,13 @@ private struct TrainerPopoverView: View {
                 }
 
                 if hudState.trainerSupported {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(WebTrainerTab.allCases) { tab in
-                                trainerPill(
-                                    title: tab.localizedTitle(lang),
-                                    selected: hudState.trainerTab == tab
-                                ) {
-                                    hudState.trainerTab = tab
-                                }
-                            }
+                    Picker("", selection: $hudState.trainerTab) {
+                        ForEach(WebTrainerTab.allCases) { tab in
+                            Text(tab.localizedTitle(lang)).tag(tab)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
 
                     Divider().opacity(0.35)
 
@@ -1642,26 +1637,32 @@ private struct TrainerPopoverView: View {
                     Text(t("金币获取倍率", "Gold Gain Multiplier"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
+                    Picker("", selection: Binding(
+                        get: { hudState.goldMultiplier },
+                        set: { onSetTrainerFlag("goldMult", "\($0)") }
+                    )) {
                         ForEach([1, 2, 5, 10], id: \.self) { m in
-                            trainerPill(title: "\(m)×", selected: hudState.goldMultiplier == m) {
-                                onSetTrainerFlag("goldMult", "\(m)")
-                            }
+                            Text("\(m)×").tag(m)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(t("经验获取倍率", "EXP Gain Multiplier"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
+                    Picker("", selection: Binding(
+                        get: { hudState.expMultiplier },
+                        set: { onSetTrainerFlag("expMult", "\($0)") }
+                    )) {
                         ForEach([1, 2, 5, 10], id: \.self) { m in
-                            trainerPill(title: "\(m)×", selected: hudState.expMultiplier == m) {
-                                onSetTrainerFlag("expMult", "\(m)")
-                            }
+                            Text("\(m)×").tag(m)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
             }
             .padding(.bottom, 8)
@@ -1758,13 +1759,13 @@ private struct TrainerPopoverView: View {
             return item.name.lowercased().contains(query) || "\(item.itemId)".contains(query)
         }
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            Picker("", selection: $hudState.trainerItemCategory) {
                 ForEach(WebTrainerItemKind.allCases) { kind in
-                    trainerPill(title: kind.localizedTitle(lang), selected: hudState.trainerItemCategory == kind) {
-                        hudState.trainerItemCategory = kind
-                    }
+                    Text(kind.localizedTitle(lang)).tag(kind)
                 }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             TextField(t("搜索名称或 ID...", "Search name or ID..."), text: $hudState.trainerItemQuery)
                 .textFieldStyle(.roundedBorder)
 
@@ -1810,13 +1811,14 @@ private struct TrainerPopoverView: View {
     private var flagsTabContent: some View {
         let query = hudState.trainerFlagQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                trainerPill(title: t("开关", "Switches"), selected: hudState.trainerFlagSegmentIsSwitch) {
-                    hudState.trainerFlagSegmentIsSwitch = true
+            HStack(spacing: 8) {
+                Picker("", selection: $hudState.trainerFlagSegmentIsSwitch) {
+                    Text(t("开关", "Switches")).tag(true)
+                    Text(t("变量", "Variables")).tag(false)
                 }
-                trainerPill(title: t("变量", "Variables"), selected: !hudState.trainerFlagSegmentIsSwitch) {
-                    hudState.trainerFlagSegmentIsSwitch = false
-                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 190)
                 Spacer()
                 Toggle(t("显示未命名", "Unnamed"), isOn: $hudState.trainerShowUnnamedFlags)
                     .toggleStyle(.checkbox)
@@ -1961,27 +1963,6 @@ private struct TrainerPopoverView: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func trainerPill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 10))
-                Text(title)
-                    .font(.caption2.weight(selected ? .semibold : .medium))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .foregroundStyle(selected ? .primary : .secondary)
-            .background(selected ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(selected ? t("已选中", "Selected") : "")
     }
 }
 
