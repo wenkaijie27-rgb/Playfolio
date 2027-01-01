@@ -172,32 +172,32 @@ public enum AIFixPatchError: LocalizedError, Sendable {
         switch self {
         case .unparseableJSONObject:
             return L10n.t(
-                "无法解析 playfolio-fix.json：输入内容中没有有效的 JSON 对象。",
-                "Invalid playfolio-fix.json: Could not parse a JSON object from input.",
+                "这段内容里没有找到可一键导入的修复代码（playfolio-fix.json）。如果大模型只给了文字步骤，直接照着手动调整即可；或者回复它「请把你的建议整理成 playfolio-fix.json 代码块」。",
+                "No importable playfolio-fix.json block was found. If the LLM only gave manual steps, follow them directly — or ask it to reply with a playfolio-fix.json block.",
                 lang
             )
         case .missingSchemaVersion:
             return L10n.t(
-                "无效的 playfolio-fix.json：缺少整数类型的 schemaVersion 字段（应为 1）。",
-                "Invalid playfolio-fix.json: Missing integer field 'schemaVersion'.",
+                "找到了 JSON 代码，但缺少必填的 \"schemaVersion\": 1。请让大模型按提示词末尾的模板重新生成一次。",
+                "Found JSON, but it is missing the required \"schemaVersion\": 1 field. Ask the LLM to regenerate it using the template at the end of the prompt.",
                 lang
             )
         case .invalidJSON(let detail):
             return L10n.t(
-                "无效的 playfolio-fix.json：\(detail)",
-                "Invalid playfolio-fix.json: \(detail)",
+                "修复代码格式有误（\(detail)）。请确认完整复制了整段 ```json 代码块，或让大模型重新输出。",
+                "Could not read the fix patch (\(detail)). Make sure you copied the full ```json block or ask the LLM to regenerate it.",
                 lang
             )
         case .unsupportedSchemaVersion(let version):
             return L10n.t(
-                "不支持的 schemaVersion：\(version)（仅支持 1）。",
-                "Unsupported schemaVersion \(version) (expected 1).",
+                "修复代码版本不兼容（schemaVersion: \(version)，当前仅支持 1）。",
+                "Incompatible patch version (schemaVersion \(version); expected 1).",
                 lang
             )
         case .targetGameNotFound(let desc):
             return L10n.t(
-                "未能在游戏库中匹配目标游戏：\(desc)",
-                "Could not match target game: \(desc)",
+                "在你的游戏库里没找到对应的游戏（\(desc)）。请先在上方第 1 步选中该游戏，再重新点预览修复。",
+                "Could not find the target game (\(desc)) in your library. Select it in Step 1 first, then try again.",
                 lang
             )
         }
@@ -301,7 +301,55 @@ public enum AIFixPatchCodec {
                 gc.removeValue(forKey: key)
             }
 
-            // Normalize friendly string/int values for EnhancementMode / EnhancementLimit.
+            // Normalize friendly safe string/alias values for whitelisted enums (never loosens security blocks).
+            normalizeSafeEnum(&gc, key: "preferredBackend", aliases: [
+                "wine": "microWine", "crossover": "microWine", "microwine": "microWine", "micro-wine": "microWine",
+                "webview": "wkWebView", "wkwebview": "wkWebView", "webruntime": "wkWebView",
+                "mkxp": "mkxpZ", "mkxp-z": "mkxpZ", "mkxpz": "mkxpZ",
+                "easyrpg": "easyRPG",
+                "kirikiri": "kirikiriSDL2", "krkr": "kirikiriSDL2", "kirikirisdl2": "kirikiriSDL2",
+                "onscripter": "onscripterYuri", "onscripter-yuri": "onscripterYuri", "onscripteryuri": "onscripterYuri",
+                "renpy": "renpySDK", "ren'py": "renpySDK", "renpysdk": "renpySDK",
+                "nw.js": "nwjs", "nwjs": "nwjs", "nw": "nwjs",
+                "ruffle": "ruffle"
+            ], valid: Set(RuntimeBackend.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "wineGraphicsBackend", aliases: [
+                "auto": "auto", "dxmt": "dxmt", "wined3d": "wined3d", "wine_d3d": "wined3d", "opengl": "wined3d"
+            ], valid: Set(WineGraphicsBackend.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "winePrefixMode", aliases: [
+                "shared": "shared", "isolated": "isolated"
+            ], valid: Set(WinePrefixMode.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "wineWindowsVersion", aliases: [
+                "win10": "win10", "windows10": "win10", "windows 10": "win10",
+                "win7": "win7", "windows7": "win7", "windows 7": "win7",
+                "winxp": "winxp", "windowsxp": "winxp", "windows xp": "winxp"
+            ], valid: Set(WineWindowsVersion.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "wineLocale", aliases: [
+                "auto": "auto", "system": "auto",
+                "jajp": "jaJP", "ja_jp": "jaJP", "ja-jp": "jaJP", "ja": "jaJP", "jp": "jaJP", "japanese": "jaJP",
+                "zhcn": "zhCN", "zh_cn": "zhCN", "zh-cn": "zhCN", "zh-hans": "zhCN", "zh": "zhCN", "chinese": "zhCN", "chinesesimplified": "zhCN",
+                "enus": "enUS", "en_us": "enUS", "en-us": "enUS", "en": "enUS", "english": "enUS"
+            ], valid: Set(LocalePreset.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "textEncoding", aliases: [
+                "auto": "auto",
+                "shiftjis": "shiftJIS", "shift_jis": "shiftJIS", "shift-jis": "shiftJIS", "sjis": "shiftJIS", "cp932": "shiftJIS",
+                "gbk": "gbk", "gb18030": "gbk", "cp936": "gbk",
+                "utf8": "utf8", "utf-8": "utf8"
+            ], valid: Set(TextEncodingPreference.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "wineMouseWarpOverride", aliases: [
+                "inherit": "inherit", "disable": "disable", "force": "force"
+            ], valid: Set(WineMouseWarpOverride.allCases.map(\.rawValue)))
+
+            normalizeSafeEnum(&gc, key: "dxmtMetalFXMode", aliases: [
+                "off": "off", "1.5": "1.5", "1.5x": "1.5", "2": "2.0", "2.0": "2.0", "2x": "2.0"
+            ], valid: Set(DXMTMetalFXSwapchainMode.allCases.map(\.rawValue)))
+
             if let modeStr = gc["enhancementMode"] as? String {
                 switch modeStr.lowercased() {
                 case "original", "off", "0": gc["enhancementMode"] = EnhancementMode.original.rawValue
@@ -356,7 +404,7 @@ public enum AIFixPatchCodec {
         }
 
         let cleanData = try JSONSerialization.data(withJSONObject: dict, options: [])
-        let doc: AIFixPatchDocument
+        var doc: AIFixPatchDocument
         do {
             doc = try JSONDecoder().decode(AIFixPatchDocument.self, from: cleanData)
         } catch {
@@ -386,6 +434,15 @@ public enum AIFixPatchCodec {
         guard let targetGame = target else {
             let desc = doc.targetGameID ?? doc.targetGameTitle ?? "none"
             throw AIFixPatchError.targetGameNotFound(desc)
+        }
+
+        // Block incompatible preferredBackend switches for the target game's engine.
+        if let incomingBackend = doc.gameChanges?.preferredBackend,
+           !targetGame.engine.supportedBackends.contains(incomingBackend) {
+            let allowedList = targetGame.engine.supportedBackends.map(\.rawValue).joined(separator: ", ")
+            rejected.append("gameChanges.preferredBackend(\(incomingBackend.rawValue) unsupported for \(targetGame.engine.shortBadge))")
+            warnings.append("Ignored incompatible backend '\(incomingBackend.rawValue)'. Allowed for \(targetGame.engine.shortBadge): \(allowedList).")
+            doc.gameChanges?.preferredBackend = nil
         }
 
         let diffs = computeDiffs(game: targetGame, changes: doc.gameChanges)
@@ -567,6 +624,28 @@ public enum AIFixPatchCodec {
     }
 
     // MARK: - Internal Helpers
+
+    private nonisolated static func normalizeSafeEnum(
+        _ gc: inout [String: Any],
+        key: String,
+        aliases: [String: String],
+        valid: Set<String>
+    ) {
+        guard let raw = gc[key] as? String else { return }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if valid.contains(trimmed) {
+            gc[key] = trimmed
+            return
+        }
+        let lower = trimmed.lowercased()
+        if let mapped = aliases[lower], valid.contains(mapped) {
+            gc[key] = mapped
+            return
+        }
+        if let matched = valid.first(where: { $0.lowercased() == lower }) {
+            gc[key] = matched
+        }
+    }
 
     private nonisolated static func sanitizeSubObject(
         _ gc: inout [String: Any],

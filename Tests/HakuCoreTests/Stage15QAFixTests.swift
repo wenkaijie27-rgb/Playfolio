@@ -108,12 +108,12 @@ struct Stage15QAFixTests {
 
     @Test("AIFixPatchError provides clear Chinese and English localized messages")
     func testAIFixPatchErrorLocalization() {
-        #expect(AIFixPatchError.unparseableJSONObject.localizedMessage(.zhHans).contains("无法解析"))
-        #expect(AIFixPatchError.unparseableJSONObject.localizedMessage(.en).contains("Could not parse"))
+        #expect(AIFixPatchError.unparseableJSONObject.localizedMessage(.zhHans).contains("playfolio-fix.json"))
+        #expect(AIFixPatchError.unparseableJSONObject.localizedMessage(.en).contains("playfolio-fix.json"))
         #expect(AIFixPatchError.missingSchemaVersion.localizedMessage(.zhHans).contains("schemaVersion"))
-        #expect(AIFixPatchError.unsupportedSchemaVersion(2).localizedMessage(.zhHans).contains("不支持"))
-        #expect(AIFixPatchError.targetGameNotFound("Foo").localizedMessage(.zhHans).contains("未能"))
-        #expect(AIFixPatchError.targetGameNotFound("Foo").localizedMessage(.en).contains("Could not match"))
+        #expect(AIFixPatchError.unsupportedSchemaVersion(2).localizedMessage(.zhHans).contains("不兼容"))
+        #expect(AIFixPatchError.targetGameNotFound("Foo").localizedMessage(.zhHans).contains("没找到"))
+        #expect(AIFixPatchError.targetGameNotFound("Foo").localizedMessage(.en).contains("Could not find"))
     }
 
     @Test("WindowCaptureRegion.excludingTopChrome excludes titlebar and HUD accurately and clamps safely")

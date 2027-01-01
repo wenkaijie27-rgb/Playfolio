@@ -21,11 +21,80 @@ public enum AIDiagnosticPromptTemplate: String, CaseIterable, Identifiable, Send
     public func shortTitle(_ lang: AppLanguage) -> String {
         switch self {
         case .guideMe:
-            return L10n.t("引导我排障", "Guide Me", lang)
+            return L10n.t("网页大模型（推荐）", "Web LLM (Recommended)", lang)
         case .localAgent:
-            return L10n.t("本机 Agent 排查", "Local Agent", lang)
+            return L10n.t("本机编码工具", "Local Coding Agent", lang)
         case .githubIssue:
-            return L10n.t("GitHub Bug 报告", "Bug Report", lang)
+            return L10n.t("提交 Bug 反馈", "GitHub Bug Report", lang)
+        }
+    }
+
+    public func whoIsItFor(_ lang: AppLanguage) -> String {
+        switch self {
+        case .guideMe:
+            return L10n.t(
+                "发给 ChatGPT、Gemini、Claude、DeepSeek 等网页或 App 对话框",
+                "Paste into ChatGPT, Gemini, Claude, or DeepSeek chat",
+                lang
+            )
+        case .localAgent:
+            return L10n.t(
+                "发给装在你电脑上的编程 Agent（如 Antigravity、Codex、Claude Code）",
+                "Paste into a local coding agent (Antigravity, Codex, Claude Code)",
+                lang
+            )
+        case .githubIssue:
+            return L10n.t(
+                "在 GitHub Issues 页面反馈疑似 Playfolio 本身的缺陷",
+                "Post on GitHub Issues when you suspect a Playfolio bug",
+                lang
+            )
+        }
+    }
+
+    public func whatItIncludes(_ lang: AppLanguage) -> String {
+        switch self {
+        case .guideMe:
+            return L10n.t(
+                "你的现象描述、电脑环境、当前游戏配置、已隐藏隐私的日志，以及精确的安全修复模板",
+                "Your symptoms, Mac specs, game settings, redacted logs, and exact safe fix schema",
+                lang
+            )
+        case .localAgent:
+            return L10n.t(
+                "本机日志与配置绝对路径、只读 --cli 诊断命令与固定版本的源码链接",
+                "Absolute local log/config paths, read-only --cli commands & commit-pinned source links",
+                lang
+            )
+        case .githubIssue:
+            return L10n.t(
+                "已隐藏个人路径与密钥的精简复现步骤、环境信息与报错摘要",
+                "Clean redacted reproduction info, environment specs, and concise error excerpt",
+                lang
+            )
+        }
+    }
+
+    public func nextStepHint(_ lang: AppLanguage) -> String {
+        switch self {
+        case .guideMe:
+            return L10n.t(
+                "拿到回复后全选复制，在下方第 4 步点「读取剪贴板并预览修复」即可一键安全应用",
+                "Copy the LLM reply and click Step 4 below to preview & apply safe fixes in one click",
+                lang
+            )
+        case .localAgent:
+            return L10n.t(
+                "让它先只读分析；若它给出 playfolio-fix.json，同样可在第 4 步审查后安全应用",
+                "Let it analyze read-only first; any playfolio-fix.json it outputs can be reviewed in Step 4",
+                lang
+            )
+        case .githubIssue:
+            return L10n.t(
+                "直接粘贴到新 Issue 正文中，发送前可快速核对一次日志摘要",
+                "Paste directly into a new GitHub Issue and review the excerpt before submitting",
+                lang
+            )
         }
     }
 
@@ -497,6 +566,65 @@ public enum AIDiagnosticPromptBuilder {
         }
     }
 
+    private nonisolated static func safeFixSchemaCheatSheet(
+        for game: GameEntry?,
+        backend: RuntimeBackend?,
+        lang: AppLanguage
+    ) -> String {
+        let supportedBackends = (game?.engine.supportedBackends ?? RuntimeBackend.allCases).map(\.rawValue).joined(separator: " | ")
+        var lines: [String] = [
+            "- `schemaVersion`: `1` (required integer)",
+            "- `gameChanges.preferredBackend`: `\(supportedBackends)`",
+            "- `gameChanges.textEncoding`: `auto | shiftJIS | gbk | utf8`",
+            "- `gameChanges.enhancementMode`: `original | automatic | pixel`",
+            "- `gameChanges.enhancementLimit`: `window | 1280 | 1920 | 2560`"
+        ]
+        switch backend {
+        case .microWine:
+            lines.append(contentsOf: [
+                "- `gameChanges.wineGraphicsBackend`: `auto | dxmt | wined3d`",
+                "- `gameChanges.winePrefixMode`: `shared | isolated`",
+                "- `gameChanges.wineWindowsVersion`: `win10 | win7 | winxp`",
+                "- `gameChanges.wineLocale`: `auto | jaJP | zhCN | enUS`",
+                "- `gameChanges.wineEnableESync`: `true | false`",
+                "- `gameChanges.wineEnableRetinaMode`: `true | false`",
+                "- `gameChanges.wineMouseWarpOverride`: `inherit | disable | force`",
+                "- `gameChanges.dxmtMetalFXMode`: `off | 1.5 | 2.0`"
+            ])
+        case .wkWebView:
+            lines.append(contentsOf: [
+                "- `gameChanges.webRuntime.enableMissingImageGuard`: `true | false`",
+                "- `gameChanges.webRuntime.enableAudioSiblingFallback`: `true | false`"
+            ])
+        case .mkxpZ:
+            lines.append("- `gameChanges.mkxpZ`: `smoothScaling`, `vsync`, `fixedAspectRatio`, `frameSkip`, `solidFonts` (`true | false`)")
+        case .easyRPG:
+            lines.append("- `gameChanges.easyRPG`: `pauseOnFocusLost`, `vsync`, `disableAudio`, `disableRTP` (`true | false`), `fpsLimit` (`15`–`240`)")
+        case .kirikiriSDL2:
+            lines.append("- `gameChanges.kirikiriSDL2`: `renderer` (`metal | opengl`), `highDPI` (`true | false`)")
+        case .onscripterYuri:
+            lines.append("- `gameChanges.onscripter`: `renderFontOutline`, `wheelDownAdvance`, `disableVideo` (`true | false`)")
+        case .ruffle:
+            let q = RuffleQuality.allCases.map(\.rawValue).joined(separator: "|")
+            let s = RuffleScaleMode.allCases.map(\.rawValue).joined(separator: "|")
+            let p = RufflePowerPreference.allCases.map(\.rawValue).joined(separator: "|")
+            lines.append("- `gameChanges.ruffle`: `quality` (`\(q)`), `scaleMode` (`\(s)`), `powerPreference` (`\(p)`)")
+        case .renpySDK:
+            let r = RenpyRenderer.allCases.map(\.rawValue).joined(separator: "|")
+            lines.append("- `gameChanges.renpy`: `renderer` (`\(r)`), `glVSync` (`true | false`), `performanceTest` (`true | false`)")
+        case .nwjs:
+            lines.append("- `gameChanges.nwjs`: `disableGPU`, `isolateUserDataDir`, `ignoreGPUBlocklist` (`true | false`)")
+        case nil:
+            break
+        }
+        lines.append(L10n.t(
+            "- 严禁输出：`dllOverrides`、`customArguments`、`executablePath`、`customUserScript` 或任何 shell 命令。",
+            "- FORBIDDEN keys: `dllOverrides`, `customArguments`, `executablePath`, `customUserScript`, or any shell command.",
+            lang
+        ))
+        return lines.joined(separator: "\n")
+    }
+
     private nonisolated static func buildGuideMePrompt(
         context: AIDiagnosticContext,
         gameTitle: String,
@@ -514,9 +642,69 @@ public enum AIDiagnosticPromptBuilder {
         uiPaths: String
     ) -> String {
         let gameIDStr = context.game?.id.uuidString ?? context.session?.manifest.gameID.uuidString ?? "<UUID>"
-        let logFileName = context.session?.manifest.runtimeLogFileName ?? "（无）"
+        let logFileName = context.session?.manifest.runtimeLogFileName ?? L10n.t("（无）", "(none)", context.language)
+        let resolvedBackend = context.game?.preferredBackend
+            ?? context.session.flatMap { RuntimeBackend(rawValue: $0.manifest.backend) }
+        let cheatSheet = safeFixSchemaCheatSheet(for: context.game, backend: resolvedBackend, lang: context.language)
+
+        if L10n.isEnglish(context.language) {
+            return """
+            You are a troubleshooting expert for Playfolio (a native macOS multi-engine launcher for Windows and indie games). Focus first on the symptoms I described below, combine them with the redacted run record and active config, identify the most likely root cause, and **guide me step by step in plain English**.
+
+            ## User-Reported Issue (Investigate This First)
+            \(userFeedbackBlock)
+
+            ## Environment & Version
+            - App: \(PlayfolioBrand.name) v\(context.appVersion) (build \(context.appBuild)) · Commit `\(context.gitCommit)`
+            - System & Hardware: macOS \(context.hardware.osVersionString) · \(arch) · RAM \(memoryGB) · Rosetta 2: \(rosetta)
+            - Repository: \(context.gitRepoURL)
+
+            ## Target Game & Selected Run
+            - Game: \(gameTitle) (ID: `\(gameIDStr)`)
+            - Engine / Backend: \(gameEngine) / `\(backendLabel)`
+            - Game Folder: `\(gameRootPath)`
+            - Selected Log: `\(logFileName)`
+            - Outcome: \(exitDesc)
+
+            ## Active Configuration
+            \(configBlock)
+
+            ## Key Errors (Deduplicated & Redacted)
+            \(errorBlock)
+
+            ## Runtime Log Summary (Compacted & Redacted)
+            ```text
+            \(logBlock)
+            ```
+
+            ## Playfolio Settings Paths
+            \(uiPaths)
+
+            ## Allowed `playfolio-fix.json` Keys & Enum Values (Use ONLY these)
+            \(cheatSheet)
+
+            ## Output Requirements
+            1. **Address my reported symptoms first** in 2–3 plain sentences (distinguish between missing game files/plugins, runtime compatibility, or a Playfolio host issue).
+            2. Provide prioritized, reversible steps starting with the lowest-risk change.
+            3. If a safe config change can fix or test this, end your reply with a single `playfolio-fix.json` fenced block (`schemaVersion` must be `1`) so I can click **Read Clipboard & Preview Fix** in Playfolio (no forbidden keys):
+
+            ```json
+            {
+              "schemaVersion": 1,
+              "targetGameID": "\(gameIDStr)",
+              "targetGameTitle": "\(gameTitle)",
+              "summary": "One-sentence summary of the fix",
+              "rationale": "Why this change helps",
+              "gameChanges": {
+                "preferredBackend": "\(backendLabel)"
+              }
+            }
+            ```
+            """
+        }
+
         return """
-        你是 Playfolio（macOS 原生多引擎 Windows / 独立游戏启动器）的排障专家。请优先围绕我描述的现象，结合下方脱敏后的运行记录与配置，判断最可能的根因，并**用简体中文逐步指导我调整设置**。
+        你是 Playfolio（macOS 原生多引擎 Windows / 独立游戏启动器）的排障专家。请优先围绕我描述的现象，结合下方脱敏后的运行记录与配置，判断最可能的根因，并**用通俗易懂的简体中文逐步指导我调整设置**。
 
         ## 用户描述的问题现象（请优先针对此排查）
         \(userFeedbackBlock)
@@ -547,10 +735,13 @@ public enum AIDiagnosticPromptBuilder {
         ## Playfolio 设置入口（请使用以下真实路径指导我）
         \(uiPaths)
 
+        ## 允许输出的 `playfolio-fix.json` 白名单字段与合法值（仅限以下内容）
+        \(cheatSheet)
+
         ## 输出要求
         1. **先直接回应我反馈的问题现象**：用 2–3 句话说明最可能的根因（区分是游戏自身缺文件/插件、运行库兼容问题，还是 Playfolio 宿主问题）。
         2. 给出按优先级排序的操作步骤（先做可逆、风险最低的调整）。
-        3. 如果可以通过修改安全配置解决，请在回复末尾额外附带一个可直接粘贴到 Playfolio「主窗口 → 大模型与翻译工作台 → 大模型排障助手 → 粘贴 / 导入大模型修复方案」中的 `playfolio-fix.json` 代码块（`schemaVersion` 必须为 `1`，**禁止**包含 `dllOverrides`、`customArguments`、`executablePath`、`customUserScript` 或任何 shell 命令）：
+        3. 如果可以通过修改安全配置解决，请在回复末尾额外附带一个可直接粘贴到 Playfolio「主窗口 → 大模型与翻译工作台 → 大模型排障助手 → 读取剪贴板并预览修复」中的 `playfolio-fix.json` 代码块（`schemaVersion` 必须为 `1`，严格只使用上方白名单字段）：
 
         ```json
         {

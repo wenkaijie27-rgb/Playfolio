@@ -17,6 +17,71 @@ private final class AITroubleshooterViewModel: ObservableObject {
     @Published var rawPatchText: String = ""
     @Published var patchPreview: AIFixPatchPreview?
     @Published var patchError: String?
+
+    // Cached off-main-thread log data so typing never triggers disk I/O in body.
+    @Published var cachedSessionID: UUID?
+    @Published var cachedLogText: String = ""
+    @Published var cachedErrors: [String] = []
+    @Published var isLoadingSessionLog: Bool = false
+    @Published var copiedFeedbackActive: Bool = false
+    @Published var showRawPromptPreview: Bool = false
+
+    private var logLoadTask: Task<Void, Never>?
+    private var copiedResetTask: Task<Void, Never>?
+
+    func loadSessionIfNeeded(_ session: StoredDiagnosticSession?, force: Bool = false) {
+        let targetID = session?.id
+        if !force && targetID == cachedSessionID {
+            return
+        }
+        logLoadTask?.cancel()
+        cachedSessionID = targetID
+        cachedLogText = ""
+        cachedErrors = []
+
+        guard let session else {
+            isLoadingSessionLog = false
+            return
+        }
+        let logURL = session.runtimeLogURL
+        let errURL = session.errorsURL
+        isLoadingSessionLog = true
+        logLoadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let logText: String = {
+                guard let data = try? Data(contentsOf: logURL), !data.isEmpty else { return "" }
+                return String(decoding: data.suffix(120_000), as: UTF8.self)
+            }()
+            let errs: [String] = {
+                guard let data = try? Data(contentsOf: errURL),
+                      let decoded = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+                return decoded
+            }()
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.cachedSessionID == targetID else { return }
+                self.cachedLogText = logText
+                self.cachedErrors = errs
+                self.isLoadingSessionLog = false
+            }
+        }
+    }
+
+    func flashCopiedFeedback() {
+        copiedResetTask?.cancel()
+        copiedFeedbackActive = true
+        copiedResetTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.copiedFeedbackActive = false
+            }
+        }
+    }
+
+    deinit {
+        logLoadTask?.cancel()
+        copiedResetTask?.cancel()
+    }
 }
 
 /// Player-focused AI Troubleshooter in the Main Window.
@@ -70,10 +135,13 @@ struct AITroubleshooterView: View {
     }
 
     var body: some View {
+        let currentSession = selectedSession
         let promptResult = appState.buildAIDiagnosticPrompt(
             template: vm.selectedTemplate,
             game: selectedGameEntry,
-            session: selectedSession,
+            session: currentSession,
+            liveLogs: vm.cachedSessionID == currentSession?.id ? vm.cachedLogText : "",
+            filteredErrors: vm.cachedSessionID == currentSession?.id ? vm.cachedErrors : [],
             userSymptoms: orderedSymptoms,
             userDescription: vm.userDescription,
             allowFallbackToLatestSession: false
@@ -84,14 +152,20 @@ struct AITroubleshooterView: View {
                 pendingProposalBanner(proposal)
             }
 
-            // Step 1 & 2: Pick Game (deduplicated) + Pick Specific Run Log
+            // Plain-language intro & 4-step visual guide
+            overviewBanner
+
+            // Step 1: Pick Game (deduplicated) + Pick Specific Run Log
             gameAndLogCard
 
-            // Step 3: Tell the AI What Went Wrong
+            // Step 2: Tell the LLM What Went Wrong
             userSymptomsCard
 
-            // Step 4: Live Prompt Preview & Actions
+            // Step 3: Pick Audience, Read Plain Explanation & Copy Prompt
             promptStudioCard(promptResult: promptResult)
+
+            // Step 4: One-Click Safe Fix Import
+            applyFixCard
         }
         .onAppear {
             appState.refreshDiagnosticSessions()
@@ -99,9 +173,14 @@ struct AITroubleshooterView: View {
             if vm.selectedGameID == nil {
                 vm.selectedGameID = gameChoices.first?.id
             }
+            vm.loadSessionIfNeeded(selectedSession, force: true)
+        }
+        .onChange(of: selectedSession?.id) { _, _ in
+            vm.loadSessionIfNeeded(selectedSession)
         }
         .onChange(of: appState.pendingTroubleshooterGameID) { _, _ in
             consumePendingJumpTarget()
+            vm.loadSessionIfNeeded(selectedSession, force: true)
         }
         .sheet(isPresented: $vm.showingPatchSheet) {
             patchImportSheet
@@ -140,12 +219,70 @@ struct AITroubleshooterView: View {
         }
     }
 
-    // MARK: - Step 1 & 2 Card
+    // MARK: - Intro Banner (4-Step Guide)
+
+    private var overviewBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "lifepreserver.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 34, height: 34)
+                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(t("游戏遇到问题？4 步让大模型帮你排查", "Game Issue? Let an LLM Diagnose It in 4 Simple Steps"))
+                        .font(.headline)
+                    Text(t(
+                        "打不开、黑屏、卡顿、无声音或乱码时不用懂代码：自动把电脑信息、游戏设置与已隐藏隐私的日志整理成一段话，复制给任意大模型即可定位原因并一键安全修复。",
+                        "No coding needed for crashes, black screens, stutter, or audio glitches: Playfolio packages your Mac specs, game settings, and redacted logs into a single prompt for any LLM."
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 6) {
+                stepGuidePill("1", t("选游戏与日志", "Pick game & log"))
+                stepGuidePill("2", t("点选遇到的问题", "Tag symptoms"))
+                stepGuidePill("3", t("复制发给大模型", "Copy to LLM"))
+                stepGuidePill("4", t("粘贴回复一键修", "Apply safe fix"))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 1)
+        )
+    }
+
+    private func stepGuidePill(_ number: String, _ title: String) -> some View {
+        HStack(spacing: 6) {
+            Text(number)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 18, height: 18)
+                .background(Color.accentColor.opacity(0.16), in: Circle())
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    // MARK: - Step 1 Card
 
     private var gameAndLogCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                Label(t("1. 选择游戏与运行日志", "1. Choose Game & Run Log"), systemImage: "doc.text.magnifyingglass")
+                Label(t("1. 选择出问题的游戏与运行日志", "1. Choose Game & Run Log"), systemImage: "doc.text.magnifyingglass")
                     .font(.headline)
                 InfoHintButton(
                     title: t("日志如何管理", "How Logs Are Managed"),
@@ -157,6 +294,7 @@ struct AITroubleshooterView: View {
                 Spacer()
                 Button {
                     appState.refreshDiagnosticSessions()
+                    vm.loadSessionIfNeeded(selectedSession, force: true)
                 } label: {
                     Label(t("刷新", "Refresh"), systemImage: "arrow.clockwise")
                         .font(.caption)
@@ -165,6 +303,43 @@ struct AITroubleshooterView: View {
                 .controlSize(.small)
             }
 
+            if gameChoices.isEmpty {
+                HStack(spacing: 12) {
+                    Image(systemName: "gamecontroller")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t("还没有可排查的游戏", "No Games to Diagnose Yet"))
+                            .font(.callout.weight(.semibold))
+                        Text(t("先导入并试运行一次游戏，出现异常时这里会自动捕获日志。", "Import and launch a game first; logs will appear here automatically."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(t("前往游戏库", "Open Library")) {
+                        appState.showMainWindow(section: .allGames)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .padding(12)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                gameAndLogSelectors
+                selectedRunDigestStrip
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private var gameAndLogSelectors: some View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 // Row 1: Game Picker (Strictly deduplicated — one entry per game)
                 GridRow {
@@ -338,56 +513,67 @@ struct AITroubleshooterView: View {
                     }
                 }
             }
+    }
 
+    @ViewBuilder
+    private var selectedRunDigestStrip: some View {
             // Compact Run Digest Strip (immediately shows what selecting a log changes)
             if let s = selectedSession {
-                let errCount = appState.diagnosticsStore.readErrors(for: s).count
-                HStack(spacing: 10) {
-                    badgePill(text: s.outcome.localizedBadge(lang), color: outcomeColor(s.outcome))
-                    Text(s.userFacingBackendName(lang))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    Text(s.formattedDuration(lang))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    Text(errCount > 0
-                        ? t("\(errCount) 条报错", "\(errCount) error(s)")
-                        : t("无报错记录", "No errors logged"))
-                        .font(.caption2)
-                        .foregroundStyle(errCount > 0 ? Color.orange : Color.secondary)
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    Text(RuntimeStorageManager.formatBytes(s.logFileSizeBytes))
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(s.manifest.runtimeLogFileName)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                let errCount = (vm.cachedSessionID == s.id) ? vm.cachedErrors.count : 0
+                VStack(alignment: .leading, spacing: 6) {
+                    if case .crashed = s.outcome {
+                        Label(
+                            t("已自动选中最近一次异常退出日志，直接继续第 2 步即可。", "Latest crash log is selected automatically — continue to Step 2."),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.orange)
+                    }
+                    HStack(spacing: 10) {
+                        badgePill(text: s.outcome.localizedBadge(lang), color: outcomeColor(s.outcome))
+                        Text(s.userFacingBackendName(lang))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        Text(s.formattedDuration(lang))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        if vm.isLoadingSessionLog && vm.cachedSessionID == s.id {
+                            Text(t("读取中...", "Loading..."))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(errCount > 0
+                                ? t("\(errCount) 条报错", "\(errCount) error(s)")
+                                : t("无报错记录", "No errors logged"))
+                                .font(.caption2)
+                                .foregroundStyle(errCount > 0 ? Color.orange : Color.secondary)
+                        }
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        Text(RuntimeStorageManager.formatBytes(s.logFileSizeBytes))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(s.manifest.runtimeLogFileName)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else if sessionsForSelectedGame.isEmpty {
                 Text(t("还没有运行过这款游戏，仍可在下方描述你想提前排查或调整的问题。", "No run logs yet for this game — describe your question below to generate a config-based prompt."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 2)
             }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
     }
 
     // MARK: - Step 3 Card: User Symptoms & Free Description
@@ -395,7 +581,7 @@ struct AITroubleshooterView: View {
     private var userSymptomsCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 6) {
-                Label(t("2. 说说你遇到的问题", "2. Describe What Happened"), systemImage: "bubble.left.and.text.bubble.right.fill")
+                Label(t("2. 点选遇到的现象（可多选，也可直接打字说明）", "2. Tag Symptoms (Optional — Or Just Type)"), systemImage: "bubble.left.and.text.bubble.right.fill")
                     .font(.headline)
                 InfoHintButton(
                     title: t("为什么填写现象很重要", "Why Symptoms Matter"),
@@ -479,6 +665,10 @@ struct AITroubleshooterView: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
             )
+
+            Text(t("不确定选哪项？只勾最明显的 1–2 个，或用大白话写一句就行；这些内容会放在最前面提醒大模型。", "Unsure which tags to pick? Just check 1–2 obvious ones or write one plain sentence — they go right at the top of the prompt."))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -489,12 +679,12 @@ struct AITroubleshooterView: View {
         )
     }
 
-    // MARK: - Step 4 Card: Prompt Preview & Actions
+    // MARK: - Step 3 Card: Prompt Audience, Copy & Optional Preview
 
     private func promptStudioCard(promptResult: AIDiagnosticPromptResult) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                Label(t("3. 复制排障 Prompt 与导入修复", "3. Copy Prompt & Apply Safe Fix"), systemImage: "wand.and.stars")
+                Label(t("3. 选择发给谁，然后一键复制", "3. Choose Who to Ask & Copy"), systemImage: "wand.and.stars")
                     .font(.headline)
                 Spacer()
                 Text("Commit \(String(PlayfolioBrand.gitCommit.prefix(7)))")
@@ -517,14 +707,23 @@ struct AITroubleshooterView: View {
             .labelsHidden()
             .fixedSize(horizontal: true, vertical: false)
 
-            Text(vm.selectedTemplate.localizedSubtitle(lang))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            // Plain-language explanation card for the selected mode
+            VStack(alignment: .leading, spacing: 6) {
+                modeExplanationRow(icon: "paperplane.fill", title: t("发给谁", "Send to"), detail: vm.selectedTemplate.whoIsItFor(lang))
+                modeExplanationRow(icon: "doc.plaintext.fill", title: t("附带内容", "Includes"), detail: vm.selectedTemplate.whatItIncludes(lang))
+                modeExplanationRow(icon: "arrow.turn.down.right", title: t("下一步", "Next step"), detail: vm.selectedTemplate.nextStepHint(lang))
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.038), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            )
 
             HStack(spacing: 8) {
-                badgePill(text: t("\(promptResult.charCount) 字符", "\(promptResult.charCount) chars"), color: .secondary)
+                badgePill(text: t("已自动隐藏隐私密钥 ✓", "Secrets Redacted ✓"), color: .green)
                 badgePill(text: "~\(promptResult.estimatedTokens) tokens", color: .secondary)
-                badgePill(text: t("已脱敏敏感字段 ✓", "Secrets Redacted ✓"), color: .green)
                 if !vm.selectedSymptoms.isEmpty || !vm.userDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     badgePill(text: t("已置顶你的问题描述 ✓", "Your Notes Included ✓"), color: Color.accentColor)
                 }
@@ -537,40 +736,35 @@ struct AITroubleshooterView: View {
                 Spacer()
             }
 
-            ScrollView {
-                Text(promptResult.prompt)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-            }
-            .frame(height: 210)
-            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-            )
-
             HStack(spacing: 8) {
                 Button {
                     appState.copyAIDiagnosticPrompt(
                         template: vm.selectedTemplate,
                         game: selectedGameEntry,
                         session: selectedSession,
+                        liveLogs: vm.cachedSessionID == selectedSession?.id ? vm.cachedLogText : "",
+                        filteredErrors: vm.cachedSessionID == selectedSession?.id ? vm.cachedErrors : [],
                         userSymptoms: orderedSymptoms,
                         userDescription: vm.userDescription,
                         allowFallbackToLatestSession: false
                     )
+                    vm.flashCopiedFeedback()
                 } label: {
-                    Label(t("一键复制完整 Prompt", "Copy Full Prompt"), systemImage: "doc.on.doc.fill")
+                    Label(
+                        vm.copiedFeedbackActive
+                            ? t("已复制到剪贴板 ✓", "Copied to Clipboard ✓")
+                            : t("一键复制给大模型", "Copy for LLM"),
+                        systemImage: vm.copiedFeedbackActive ? "checkmark.circle.fill" : "doc.on.doc.fill"
+                    )
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.regular)
 
                 Button {
                     appState.exportDiagnosticBundle(
                         game: selectedGameEntry,
                         session: selectedSession,
+                        liveLogs: vm.cachedSessionID == selectedSession?.id ? vm.cachedLogText : "",
                         userSymptoms: orderedSymptoms,
                         userDescription: vm.userDescription,
                         allowFallbackToLatestSession: false
@@ -579,7 +773,128 @@ struct AITroubleshooterView: View {
                     Label(t("导出诊断包 (.zip)...", "Export Bundle (.zip)..."), systemImage: "archivebox.fill")
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
+
+                InfoHintButton(
+                    title: t("什么时候用 .zip 诊断包？", "When to Export a .zip Bundle"),
+                    message: t(
+                        "普通排障只需要点左侧「一键复制给大模型」。仅当对方对话框限制粘贴长度，或你想把完整日志文件打包发给别人时，才需要导出 .zip。",
+                        "For normal troubleshooting, just click Copy for LLM. Only export a .zip when a chat box limits paste length or you want to send raw log files to someone."
+                    )
+                )
+
+                Spacer()
+            }
+
+            if vm.copiedFeedbackActive {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(t(
+                        "已复制到剪贴板！现在打开 ChatGPT / Gemini / Claude / DeepSeek 粘贴发送即可。",
+                        "Copied! Open ChatGPT, Gemini, Claude, or DeepSeek and paste it straight in."
+                    ))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            DisclosureGroup(
+                isExpanded: $vm.showRawPromptPreview
+            ) {
+                ScrollView {
+                    Text(promptResult.prompt)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .frame(height: 200)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                )
+                .padding(.top, 6)
+            } label: {
+                Text(t("查看即将发送的完整内容（可选）", "Preview Full Prompt (Optional)"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func modeExplanationRow(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 14, alignment: .center)
+                .padding(.top, 2)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 58, alignment: .leading)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Step 4 Card: One-Click Safe Fix Import
+
+    private var applyFixCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Label(t("4. 拿到大模型回复后：一键安全应用修复", "4. Got a Reply? Apply the Safe Fix in One Click"), systemImage: "checkmark.shield.fill")
+                .font(.headline)
+
+            Text(t(
+                "如果大模型给出了修复代码，直接全选复制它的整段回复点下方按钮即可（无需手动截取 JSON）。所有高危字段会被自动拦截，应用后随时可按 ⌘Z 撤回，绝不改动原游戏文件。",
+                "If the LLM returned a fix block, just copy its entire reply and click below (no manual trimming needed). Unsafe fields are automatically stripped, every change is undoable with ⌘Z, and original game files are never touched."
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    let clip = NSPasteboard.general.string(forType: .string) ?? ""
+                    vm.rawPatchText = clip
+                    vm.patchError = nil
+                    vm.patchPreview = nil
+                    if clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        vm.patchError = t("剪贴板目前是空的。请先在大模型对话框里全选并复制它的回复，再点击这里。", "Your clipboard is empty. Copy the LLM reply first, then click here again.")
+                    } else {
+                        do {
+                            vm.patchPreview = try appState.previewAIFixPatch(
+                                rawInput: clip,
+                                fallbackGameID: selectedGameEntry?.id,
+                                sourceLabel: t("剪贴板自动读取", "Clipboard")
+                            )
+                        } catch {
+                            vm.patchError = (error as? AIFixPatchError)?.localizedMessage(lang) ?? error.localizedDescription
+                        }
+                    }
+                    vm.showingPatchSheet = true
+                } label: {
+                    Label(t("直接读取剪贴板并预览修复", "Read Clipboard & Preview Fix"), systemImage: "doc.on.clipboard.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
 
                 Button {
                     NSApp.keyWindow?.makeFirstResponder(nil)
@@ -587,10 +902,10 @@ struct AITroubleshooterView: View {
                     vm.patchPreview = nil
                     vm.showingPatchSheet = true
                 } label: {
-                    Label(t("粘贴 / 导入大模型修复方案...", "Paste / Import LLM Fix..."), systemImage: "square.and.arrow.down.fill")
+                    Label(t("手动粘贴或导入 JSON 文件...", "Paste Manually / Import File..."), systemImage: "square.and.arrow.down")
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
 
                 Spacer()
             }
@@ -760,6 +1075,21 @@ struct AITroubleshooterView: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if let rationale = preview.document.rationale, !rationale.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t("大模型修改理由", "Why these changes"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(rationale)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
                     if !preview.rejectedFields.isEmpty {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "shield.slash.fill")
@@ -816,24 +1146,36 @@ struct AITroubleshooterView: View {
                     }
                     .frame(height: 170)
 
+                    let canLaunchAfterApply: Bool = {
+                        !preview.diffs.isEmpty
+                            && appState.games.contains(where: { $0.id == preview.targetGameID })
+                            && !appState.isGameRunning(preview.targetGameID)
+                    }()
+
                     HStack {
                         Button(t("返回编辑", "Back")) {
                             vm.patchPreview = nil
                         }
                         .buttonStyle(.bordered)
                         Spacer()
-                        Button(t("安全应用变更（可 ⌘Z 撤回）", "Apply Safe Changes (Undoable)")) {
-                            appState.applyAIFixPatch(preview)
-                            vm.patchPreview = nil
-                            vm.rawPatchText = ""
-                            vm.showingPatchSheet = false
-                            NSApp.keyWindow?.makeFirstResponder(nil)
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                                NSApp.keyWindow?.makeFirstResponder(nil)
+                        if canLaunchAfterApply {
+                            Button(t("仅安全应用（可 ⌘Z 撤回）", "Apply Only (Undoable)")) {
+                                applyPatchAndDismiss(preview, launchAfter: false)
                             }
+                            .buttonStyle(.bordered)
+                            .disabled(preview.diffs.isEmpty)
+
+                            Button(t("安全应用并立即启动测试", "Apply & Launch Game")) {
+                                applyPatchAndDismiss(preview, launchAfter: true)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            Button(t("仅安全应用（可 ⌘Z 撤回）", "Apply Only (Undoable)")) {
+                                applyPatchAndDismiss(preview, launchAfter: false)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(preview.diffs.isEmpty)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(preview.diffs.isEmpty)
                     }
                 }
             }
@@ -841,6 +1183,24 @@ struct AITroubleshooterView: View {
         .padding(18)
         .frame(width: 640)
         .preferredColorScheme(appState.settings.appAppearanceMode.colorScheme)
+    }
+
+    private func applyPatchAndDismiss(_ preview: AIFixPatchPreview, launchAfter: Bool) {
+        let targetID = preview.targetGameID
+        appState.applyAIFixPatch(preview)
+        vm.patchPreview = nil
+        vm.rawPatchText = ""
+        vm.showingPatchSheet = false
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
+        if launchAfter, let updatedGame = appState.games.first(where: { $0.id == targetID }) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(160))
+                await appState.launch(updatedGame)
+            }
+        }
     }
 
     // MARK: - Helpers
