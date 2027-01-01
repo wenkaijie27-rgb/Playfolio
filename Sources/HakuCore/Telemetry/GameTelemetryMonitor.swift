@@ -44,6 +44,7 @@ public final class GameTelemetryMonitor {
     private var previousCPUNsBySession: [UUID: [pid_t: UInt64]] = [:]
     private var previousSampleDateBySession: [UUID: Date] = [:]
     private var lastEnvScanDateBySession: [UUID: Date] = [:]
+    private var lastFPSNotifyDateBySession: [UUID: Date] = [:]
     private var firstSeenDateBySession: [UUID: Date] = [:]
     private var cachedSeedPIDsBySession: [UUID: Set<pid_t>] = [:]
     private var pollingTask: Task<Void, Never>?
@@ -63,6 +64,7 @@ public final class GameTelemetryMonitor {
         previousCPUNsBySession = previousCPUNsBySession.filter { activeIDs.contains($0.key) }
         previousSampleDateBySession = previousSampleDateBySession.filter { activeIDs.contains($0.key) }
         lastEnvScanDateBySession = lastEnvScanDateBySession.filter { activeIDs.contains($0.key) }
+        lastFPSNotifyDateBySession = lastFPSNotifyDateBySession.filter { activeIDs.contains($0.key) }
         firstSeenDateBySession = firstSeenDateBySession.filter { activeIDs.contains($0.key) }
         cachedSeedPIDsBySession = cachedSeedPIDsBySession.filter { activeIDs.contains($0.key) }
         let now = Date()
@@ -93,7 +95,14 @@ public final class GameTelemetryMonitor {
     public func reportLiveFPS(sessionID: UUID, fps: Double, source: GameFPSSource) {
         guard fps.isFinite, fps >= 0 else { return }
         let clamped = min(999.0, max(0.0, fps))
-        liveFPSBySession[sessionID] = LiveFPSReading(fps: clamped, source: source, updatedAt: Date())
+        let now = Date()
+        liveFPSBySession[sessionID] = LiveFPSReading(fps: clamped, source: source, updatedAt: now)
+
+        // Throttle SwiftUI / Menu Bar notifications to at most 2 Hz per session.
+        if let lastNotify = lastFPSNotifyDateBySession[sessionID], now.timeIntervalSince(lastNotify) < 0.5 {
+            return
+        }
+        lastFPSNotifyDateBySession[sessionID] = now
 
         if let existing = telemetryBySession[sessionID] {
             let updated = GameSessionTelemetry(
@@ -112,7 +121,7 @@ public final class GameTelemetryMonitor {
                 cpuHistory: existing.cpuHistory,
                 gpuHistory: existing.gpuHistory,
                 memoryHistoryMB: existing.memoryHistoryMB,
-                sampledAt: Date()
+                sampledAt: now
             )
             telemetryBySession[sessionID] = updated
             if trackedSessions.first?.id == sessionID {
@@ -220,9 +229,9 @@ public final class GameTelemetryMonitor {
                 let elapsedSinceStart = now.timeIntervalSince(firstSeen)
                 let stale = lastScan.map { now.timeIntervalSince($0) >= 5.0 } ?? true
                 let noAlivePID = !rootAlive && seedPIDs.isEmpty
-                // Once companion SHM or seed PID is alive, stop repeating costly full-system sysctl scans.
+                // Throttle full-system sysctl env scans to >=5s even when no alive PID yet.
                 let stillWarmingUpMicroWine = (session.backend == .microWine && seedPIDs.isEmpty && elapsedSinceStart < 15.0 && stale)
-                needsEnvScan = noAlivePID || lastScan == nil || stillWarmingUpMicroWine
+                needsEnvScan = (noAlivePID && stale) || lastScan == nil || stillWarmingUpMicroWine
             }
 
             var didScanEnv = false
@@ -353,7 +362,13 @@ public final class GameTelemetryMonitor {
         var totalMem: UInt64 = 0
         var totalCPU: Double = 0
         var totalProcs = 0
+        var countedSharedWebKit = false
         for s in sessions {
+            // Multiple WKWebView games share Playfolio's WebKit helper tree; count it once in aggregate totals.
+            if s.backend == .wkWebView {
+                if countedSharedWebKit { continue }
+                countedSharedWebKit = true
+            }
             totalMem &+= s.memoryBytes
             totalCPU += s.cpuPercent
             totalProcs += s.processCount

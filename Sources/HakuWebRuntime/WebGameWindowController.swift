@@ -515,8 +515,17 @@ public final class WebGameWindowController: NSWindowController, NSWindowDelegate
         onDiagnosticLog?("[WebRuntime] Navigation failed: \(error.localizedDescription)\n")
     }
 
+    private var webContentCrashTimestamps: [CFAbsoluteTime] = []
+
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        onDiagnosticLog?("[WebRuntime] WebContent process terminated unexpectedly — reloading...\n")
+        let now = CFAbsoluteTimeGetCurrent()
+        webContentCrashTimestamps = webContentCrashTimestamps.filter { now - $0 < 30.0 }
+        if webContentCrashTimestamps.count >= 2 {
+            onDiagnosticLog?("[WebRuntime] WebContent process crashed repeatedly (>2 times in 30s) — stopping auto-reload to avoid infinite loop.\n")
+            return
+        }
+        webContentCrashTimestamps.append(now)
+        onDiagnosticLog?("[WebRuntime] WebContent process terminated unexpectedly — reloading (\(webContentCrashTimestamps.count)/2)...\n")
         loadEntry()
     }
 

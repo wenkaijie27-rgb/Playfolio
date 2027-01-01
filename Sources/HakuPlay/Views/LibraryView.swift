@@ -69,6 +69,51 @@ struct LibraryView: View {
 
             Divider().opacity(0.45)
 
+            if let corruptPath = appState.libraryLoadCorruptBackupPath {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Text(appState.t(
+                        "检测到游戏库索引损坏，已自动备份至 \(URL(fileURLWithPath: corruptPath).lastPathComponent)。为防丢失数据已暂缓写入。",
+                        "library.json could not be parsed and was backed up to \(URL(fileURLWithPath: corruptPath).lastPathComponent). Writes are paused to prevent data loss."
+                    ))
+                    .font(.caption)
+                    Spacer()
+                    Button(appState.t("在 Finder 显示", "Reveal")) {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: corruptPath)])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(Color.red.opacity(0.10))
+            }
+
+            if let batch = appState.pendingBatchRelocatePrompt {
+                HStack(spacing: 10) {
+                    Image(systemName: "externaldrive.badge.checkmark").foregroundStyle(Color.accentColor)
+                    Text(appState.t(
+                        "检测到同一目录下的另外 \(batch.count) 款游戏也已移动到新位置（\(URL(fileURLWithPath: batch.newPrefix).lastPathComponent)），是否一键同步更新路径？",
+                        "Found \(batch.count) sibling game(s) under the new folder (\(URL(fileURLWithPath: batch.newPrefix).lastPathComponent)). Batch-update their paths?"
+                    ))
+                    .font(.caption)
+                    Spacer()
+                    Button(appState.t("一键更新", "Update All")) {
+                        Task { await appState.confirmPendingBatchRelocate() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    Button(appState.t("稍后", "Later")) {
+                        appState.pendingBatchRelocatePrompt = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.10))
+            }
+
             if visibleGames.isEmpty {
                 EmptyLibraryDropView(isDropTargeted: viewModel.isDropTargeted)
             } else {
@@ -194,6 +239,10 @@ private struct GameCardView: View {
         appState.resolvedRuntime(for: game.preferredBackend)?.isAvailable ?? false
     }
 
+    private var isPathMissing: Bool {
+        appState.missingGamePaths.contains(game.id)
+    }
+
     private var runningSession: RunningSession? {
         appState.runningSession(for: game.id)
     }
@@ -239,10 +288,20 @@ private struct GameCardView: View {
 
                     HStack(spacing: 6) {
                         BadgePill(text: game.engine.shortBadge, color: .accentColor)
-                        BadgePill(
-                            text: runtimeAvailable ? game.preferredBackend.shortBadgeName : appState.t("缺少运行时", "Runtime Missing"),
-                            color: runtimeAvailable ? .green : .orange
-                        )
+                        if isPathMissing {
+                            let isExt = game.rootPath.hasPrefix("/Volumes/")
+                            BadgePill(
+                                text: isExt
+                                    ? appState.t("外置盘未连接", "Drive Unmounted")
+                                    : appState.t("路径已失效", "Path Missing"),
+                                color: .orange
+                            )
+                        } else {
+                            BadgePill(
+                                text: runtimeAvailable ? game.preferredBackend.shortBadgeName : appState.t("缺少运行时", "Runtime Missing"),
+                                color: runtimeAvailable ? .green : .orange
+                            )
+                        }
                     }
                 }
             }
@@ -327,6 +386,16 @@ private struct GameCardView: View {
                     .tint(.red)
                     .controlSize(.small)
                     .help(appState.t("停止运行此游戏", "Stop running game"))
+                } else if isPathMissing {
+                    Button {
+                        appState.relocateGameFolder(for: game)
+                    } label: {
+                        Label(appState.t("重新定位...", "Relocate..."), systemImage: "folder.badge.questionmark")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
                 } else if runtimeAvailable {
                     if isHovered {
                         Button {
@@ -424,9 +493,13 @@ private struct GameCardView: View {
                     appState.openSaveEditor(for: game)
                 }
             }
+            Button(appState.t("更改路径 / 重新定位...", "Relocate Game Folder...")) {
+                appState.relocateGameFolder(for: game)
+            }
             Button(appState.t("在 Finder 显示游戏目录", "Reveal Game Folder in Finder")) {
                 NSWorkspace.shared.activateFileViewerSelecting([game.rootURL])
             }
+            .disabled(isPathMissing)
             Divider()
             Button(appState.t("从游戏库移除", "Remove from Library"), role: .destructive) {
                 Task { await appState.removeGame(game) }

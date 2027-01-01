@@ -21,6 +21,8 @@ public struct ResolvedRuntime: Sendable, Hashable {
             return L10n.t("\(PlayfolioBrand.name) 已托管", "\(PlayfolioBrand.name) Managed", lang)
         case "Custom Path":
             return L10n.t("自定义路径", "Custom Path", lang)
+        case "Custom Path Missing":
+            return L10n.t("外置路径不可用", "Custom Path Unavailable", lang)
         case "Detected on Mac":
             return L10n.t("已检测本地安装", "Detected on Mac", lang)
         case "Not Installed":
@@ -249,13 +251,25 @@ public struct RuntimeRegistry: Sendable {
         let storage = RuntimeStorageManager(runtimesRootURL: runtimesRootURL)
 
         // 1. User-configured custom path
-        if let customPath, !customPath.isEmpty, let exe = resolveExecutable(atPath: customPath, descriptor: desc, fm: fm) {
-            let base = ResolvedRuntime(descriptor: desc, executableURL: exe, sourceDescription: "Custom Path")
+        if let customPath, !customPath.isEmpty {
+            if let exe = resolveExecutable(atPath: customPath, descriptor: desc, fm: fm) {
+                let base = ResolvedRuntime(descriptor: desc, executableURL: exe, sourceDescription: "Custom Path")
+                return ResolvedRuntime(
+                    descriptor: desc,
+                    executableURL: exe,
+                    sourceDescription: "Custom Path",
+                    revealURL: storage.revealURL(for: base)
+                )
+            }
+            // Surface missing custom path explicitly (e.g. unplugged external drive) instead of silently showing Not Installed.
             return ResolvedRuntime(
                 descriptor: desc,
-                executableURL: exe,
-                sourceDescription: "Custom Path",
-                revealURL: storage.revealURL(for: base)
+                executableURL: nil,
+                sourceDescription: "Custom Path Missing",
+                installedVersion: nil,
+                diskSizeBytes: 0,
+                isManagedByHakuPlay: false,
+                revealURL: nil
             )
         }
 

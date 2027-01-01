@@ -124,7 +124,14 @@ public enum NativeTextAnalyzer {
 @Observable
 public final class NativeSpeechService: NSObject, @preconcurrency AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
-    public var isSpeaking: Bool = false
+    public var isSpeaking: Bool = false {
+        didSet {
+            if oldValue != isSpeaking {
+                onSpeakingStateChanged?(isSpeaking)
+            }
+        }
+    }
+    public var onSpeakingStateChanged: (@MainActor (Bool) -> Void)?
 
     public override init() {
         super.init()

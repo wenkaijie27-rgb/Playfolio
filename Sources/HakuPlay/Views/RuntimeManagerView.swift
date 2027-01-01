@@ -109,6 +109,24 @@ struct RuntimeManagerView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
+                Button(appState.t("更改存储位置...", "Move Storage...")) {
+                    let panel = NSOpenPanel()
+                    panel.title = appState.t("选择受管运行时存储目录（支持外置硬盘）", "Choose Managed Runtimes Folder (External Drives Supported)")
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.allowsMultipleSelection = false
+                    panel.canCreateDirectories = true
+                    FilePanelPresenter.presentOpen(panel) { response, urls in
+                        guard response == .OK, let dest = urls.first else { return }
+                        Task { @MainActor in
+                            await appState.relocateManagedRuntimesStorage(to: dest, moveExisting: false)
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(appState.isRelocatingRuntimes)
+
                 Button(appState.t("安装日志", "Install Log")) {
                     appState.openInstallLog()
                 }
@@ -292,8 +310,9 @@ private struct RuntimeRowCard: View {
 
                 VStack(alignment: .trailing, spacing: 4) {
                     HStack(spacing: 6) {
+                        let isCustomMissing = resolved.sourceDescription == "Custom Path Missing"
                         Circle()
-                            .fill(resolved.isAvailable ? Color.green : Color.orange)
+                            .fill(resolved.isAvailable ? Color.green : (isCustomMissing ? Color.red : Color.orange))
                             .frame(width: 7, height: 7)
                         Text(resolved.localizedSourceDescription(appState.lang))
                             .font(.caption.weight(.semibold))

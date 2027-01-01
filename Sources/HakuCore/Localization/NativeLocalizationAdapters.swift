@@ -136,31 +136,37 @@ public struct NativeLocalizationEngine: Sendable {
             suffix += 1
         }
 
-        let usedCoW = cloneDirectoryNonDestructively(from: sourceURL, to: destURL)
+        let usedCoW = try cloneDirectoryNonDestructively(from: sourceURL, to: destURL)
         if !fm.fileExists(atPath: destURL.path) {
             throw NativeLocalizationError.cloneFailed("Destination directory could not be created.")
         }
 
         let patchResult: (applied: Int, files: Int)
-        switch package.adapter {
-        case .rpgMakerMVMZ:
-            patchResult = try RPGMakerMVMZAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
-        case .rpgMakerRGSS:
-            patchResult = try RPGMakerRGSSAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
-        case .easyRPG:
-            patchResult = try EasyRPGAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
-        case .kirikiri:
-            patchResult = try KiriKiriAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
-        case .renpy:
-            patchResult = try LineReplaceAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL, escapeQuotes: true)
-        case .tyranoScript:
-            patchResult = try LineReplaceAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL, escapeQuotes: false)
-        case .onscripter:
-            patchResult = try LineReplaceAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL, escapeQuotes: false)
-        case .html5JSON:
-            patchResult = try HTML5LocaleAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
-        case .unsupported:
-            throw NativeLocalizationError.unsupportedEngine(sourceGame.engine)
+        do {
+            switch package.adapter {
+            case .rpgMakerMVMZ:
+                patchResult = try RPGMakerMVMZAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
+            case .rpgMakerRGSS:
+                patchResult = try RPGMakerRGSSAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
+            case .easyRPG:
+                patchResult = try EasyRPGAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
+            case .kirikiri:
+                patchResult = try KiriKiriAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
+            case .renpy:
+                patchResult = try LineReplaceAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL, escapeQuotes: true)
+            case .tyranoScript:
+                patchResult = try LineReplaceAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL, escapeQuotes: false)
+            case .onscripter:
+                patchResult = try LineReplaceAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL, escapeQuotes: false)
+            case .html5JSON:
+                patchResult = try HTML5LocaleAdapter.applyPatch(package: package, translations: validation.translationsByID, clonedRootURL: destURL)
+            case .unsupported:
+                throw NativeLocalizationError.unsupportedEngine(sourceGame.engine)
+            }
+        } catch {
+            // Remove orphan partial clone directory if patching fails.
+            try? fm.removeItem(at: destURL)
+            throw error
         }
 
         struct CloneMeta: Codable {
@@ -197,7 +203,7 @@ public struct NativeLocalizationEngine: Sendable {
         )
     }
 
-    private func cloneDirectoryNonDestructively(from source: URL, to destination: URL) -> Bool {
+    private func cloneDirectoryNonDestructively(from source: URL, to destination: URL) throws -> Bool {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/cp")
         proc.arguments = ["-c", "-R", source.path, destination.path]
@@ -216,7 +222,7 @@ public struct NativeLocalizationEngine: Sendable {
             try FileManager.default.copyItem(at: source, to: destination)
             return false
         } catch {
-            return false
+            throw NativeLocalizationError.cloneFailed(error.localizedDescription)
         }
     }
 
@@ -730,6 +736,7 @@ private enum RPGMakerMVMZAdapter {
             guard cmdIndex < list.count else { continue }
             var cmd = list[cmdIndex]
             var params = cmd["parameters"] as? [Any] ?? [""]
+            if params.isEmpty { params = [""] }
             if offset < indices.count - 1 {
                 params[0] = offset < lines.count ? lines[offset] : ""
             } else {
@@ -1233,6 +1240,16 @@ enum LineReplaceAdapter {
                         outData.append(body)
                     }
                     try outData.write(to: fileURL, options: .atomic)
+                } else if loaded.encoding == .utf16LittleEndian {
+                    var outData = Data([0xFF, 0xFE])
+                    if let body = joined.data(using: .utf16LittleEndian) { outData.append(body) }
+                    try outData.write(to: fileURL, options: .atomic)
+                } else if loaded.encoding == .utf16BigEndian {
+                    var outData = Data([0xFE, 0xFF])
+                    if let body = joined.data(using: .utf16BigEndian) { outData.append(body) }
+                    try outData.write(to: fileURL, options: .atomic)
+                } else if let encoded = joined.data(using: loaded.encoding) {
+                    try encoded.write(to: fileURL, options: .atomic)
                 } else {
                     try joined.write(to: fileURL, atomically: true, encoding: .utf8)
                 }

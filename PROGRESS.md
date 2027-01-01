@@ -183,4 +183,13 @@
 - [x] **对白历史抽屉、鼠标穿透与零模型查词/注音/TTS**：新增 `NativeLanguageTools.swift`（`CFStringTokenizer` 日语分词假名、`DCSCopyTextDefinition` 系统词典、`AVSpeechSynthesizer` 朗读）；`OCROverlayWindowController.swift` 升级原生 `.segmented` 三模切换、可搜对白历史（200 条）、鼠标穿透（顶栏 44pt 自动恢复交互）、点词查词卡片与原生 `Picker(.inline)`/`Toggle` 菜单。
 - [x] **验证**：`./scripts/audit-ui-hig.sh` 10/10 PASS（已扩展检查浮窗菜单零手拼勾号）；`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` **31 套件 / 201 项单测全过（`1.546s`）**；新增 [Stage18LunaTranslatorIntegrationTests.swift](Tests/HakuCoreTests/Stage18LunaTranslatorIntegrationTests.swift) 覆盖全部核心模块与真实 `/usr/bin/ruby` 钩子输出。
 
+---
+
+## Stage 3 / Wave 1 (2027-01-01 PST) — R1+R2 全面可靠性大修（进程树/Wine 收尾、外置盘迁移、安全防损与性能稳定性，`0.9.8 build 43`）
+- [x] **进程树与 Wine 彻底退出**：新增 [ProcessRunner.swift](Sources/HakuCore/Runtime/ProcessRunner.swift) 根治 7 处 64 KB 管道死锁；新增 [ProcessTreeTerminator.swift](Sources/HakuCore/Runtime/ProcessTreeTerminator.swift) + 修复 `killWineserver` `DYLD_FALLBACK_LIBRARY_PATH` + 跟踪 `winecfg` + `applicationShouldTerminate` 非模态退出确认 + 重排 `applicationWillTerminate`；修复 `RunningSession` 管道 EOF 100% CPU 忙等与 `mkxp-z` `liveDialogueLogURL` 被丢弃 bug。
+- [x] **外置盘路径迁移与数据安全**：支持单游戏「更改路径/重新定位...」+ 智能同前缀批量迁移（保留 UUID/存档/容器/时长）、挂载/卸载监听与缺失状态徽章、受管运行时存储目录迁移与「外置路径不可用」显式提示；`LocalSigningManager` `.p12` 导出改为 `Security.framework` 严格仅导 `HakuPlay Local Dev`；`GameLibraryStore` 损坏备份防覆盖；`RPGMakerSaveEditor` 二次校验失败自动回滚与输入校验；`SettingsBackupCodec` 补齐 11 项阶段 2 翻译字段并修复清空项撤回；`restoreCheckpoint` 真正还原 `gameRecipes`。
+- [x] **性能、并发与全子系统稳定性**：`SessionDiagnosticsStore` 滞回截断 + 缓存体积 + `flushAsync`；`GameTelemetryMonitor` 5s 扫描节流 + 多开 `WKWebView` 去重 + FPS 2 Hz 限频；重型 I/O 与 `osascript` 移出 `@MainActor`；修复 `LiveDialogueFileTailer`、`PersistentTranslationCache` 真 LRU、`TranslationProvider` 全清与防强解包、`OCROverlayWindowController` 前台穿透/TTS 回调/过期译文守卫/`.translationTask` 对齐/`isolated deinit`、`ScreenRegionCapturer` 实时 bounds、`NativeLocalizationAdapters`/`.xp3` 子目录与编码保留、`WebGameWindowController` 崩溃重载上限、`GameSchemeHandler` 符号链接越界修复与后缀 Range、`LocalMCPServer` 自启/超时/`chunked`/413、`AppUpdateManager` 可取消下载与替换前存活检查。
+- [x] **验证**：`./scripts/audit-ui-hig.sh` **10/10 PASS**；`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof` **32 套件 / 214 项单测全过（`3.705s`）**（新增 [Stage19ReliabilityAndRelocationTests.swift](Tests/HakuCoreTests/Stage19ReliabilityAndRelocationTests.swift)）。
+- [ ] **待完成**：退出运行中的 `dist/Playfolio.app`（PID `55311`）后重编 `arm64` 规范包并实机验收 Wave 1；随后推进 **Wave 2（R3 菜单栏与弹窗重构 + R4 控制栏预览/双箭头/「AI → 大模型」/HIG 升级）**。
+
 

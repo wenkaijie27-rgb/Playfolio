@@ -106,7 +106,62 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
+        if appState.activeSessions.contains(where: \.isRunning) {
+            return false
+        }
+        return !appState.settings.keepResidentInMenuBar
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let running = appState.activeSessions.filter(\.isRunning)
+        guard !running.isEmpty, appState.settings.confirmQuitWithRunningGames else {
+            return .terminateNow
+        }
+
+        let lang = appState.lang
+        let gameList = running.prefix(5).map { "• \($0.game.displayTitle)" }.joined(separator: "\n")
+        let moreSuffix = running.count > 5 ? "\n• \(L10n.t("另有 \(running.count - 5) 款...", "and \(running.count - 5) more...", lang))" : ""
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t(
+            "仍有 \(running.count) 款游戏正在运行",
+            "\(running.count) game(s) are still running"
+            , lang
+        )
+        alert.informativeText = L10n.t(
+            "退出 \(PlayfolioBrand.name) 将同时结束这些游戏及其兼容层进程，未保存的进度可能会丢失：\n\(gameList)\(moreSuffix)",
+            "Quitting \(PlayfolioBrand.name) will also terminate these games and their runtime processes. Unsaved progress may be lost:\n\(gameList)\(moreSuffix)",
+            lang
+        )
+        alert.addButton(withTitle: L10n.t("退出并结束游戏", "Quit & Stop Games", lang))
+        alert.addButton(withTitle: L10n.t("取消", "Cancel", lang))
+
+        if let hostWindow = NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized && $0.level == .normal }) ?? NSApp.mainWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            alert.beginSheetModal(for: hostWindow) { response in
+                NSApp.reply(toApplicationShouldTerminate: response == .alertFirstButtonReturn)
+            }
+        } else {
+            // Resident mode with no visible window: present non-modal sheet on a lightweight anchor panel
+            NSApp.activate(ignoringOtherApps: true)
+            let helperPanel = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            helperPanel.level = .floating
+            helperPanel.isOpaque = false
+            helperPanel.backgroundColor = .clear
+            helperPanel.center()
+            helperPanel.makeKeyAndOrderFront(nil)
+            alert.beginSheetModal(for: helperPanel) { response in
+                helperPanel.orderOut(nil)
+                NSApp.reply(toApplicationShouldTerminate: response == .alertFirstButtonReturn)
+            }
+        }
+        return .terminateLater
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -181,9 +236,9 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregisterAll()
         appState.localMCPServer.stop()
+        appState.terminateAllRunningProcessesSynchronously()
         appState.settings.flushPersistence()
         appState.diagnosticsStore.flushSync()
-        appState.terminateAllRunningProcesses()
     }
 }
 

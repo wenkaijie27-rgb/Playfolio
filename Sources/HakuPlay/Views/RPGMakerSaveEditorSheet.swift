@@ -118,18 +118,47 @@ private final class SaveEditorViewModel: ObservableObject {
     func saveChanges(lang: AppLanguage) {
         guard let url = selectedFileURL, let summary else { return }
         var mutation = SaveEditorMutation()
-        if let parsedGold = Int64(goldDraft), parsedGold != summary.gold {
-            mutation.gold = parsedGold
+        var invalidFields: [String] = []
+
+        let cleanedGold = goldDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanedGold.isEmpty {
+            if let parsedGold = Int64(cleanedGold) {
+                if parsedGold != summary.gold {
+                    mutation.gold = parsedGold
+                }
+            } else {
+                invalidFields.append(L10n.t("金币", "Gold", lang))
+            }
         }
         for actor in summary.actors {
             guard let draft = actorDrafts[actor.id] else { continue }
             var edit = SaveActorEdit()
-            if let lv = Int64(draft.level), lv != actor.level { edit.level = lv }
-            if let hp = Int64(draft.hp), hp != actor.hp { edit.hp = hp }
-            if let mp = Int64(draft.mp), mp != actor.mp { edit.mp = mp }
+            let lvText = draft.level.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hpText = draft.hp.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mpText = draft.mp.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !lvText.isEmpty {
+                if let lv = Int64(lvText) { if lv != actor.level { edit.level = lv } }
+                else { invalidFields.append("\(actor.name) Lv") }
+            }
+            if !hpText.isEmpty {
+                if let hp = Int64(hpText) { if hp != actor.hp { edit.hp = hp } }
+                else { invalidFields.append("\(actor.name) HP") }
+            }
+            if !mpText.isEmpty {
+                if let mp = Int64(mpText) { if mp != actor.mp { edit.mp = mp } }
+                else { invalidFields.append("\(actor.name) MP") }
+            }
             if edit.level != nil || edit.hp != nil || edit.mp != nil {
                 mutation.actorEdits[actor.id] = edit
             }
+        }
+        if !invalidFields.isEmpty {
+            errorMessage = L10n.t(
+                "以下字段必须是整数（请移除逗号或非数字字符）：\(invalidFields.joined(separator: "、"))",
+                "The following fields must be valid integers (remove commas or symbols): \(invalidFields.joined(separator: ", "))",
+                lang
+            )
+            return
         }
         mutation.switchEdits = switchEdits
         mutation.variableEdits = variableEdits

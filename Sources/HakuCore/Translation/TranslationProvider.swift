@@ -398,6 +398,11 @@ public actor GoogleWebTranslator {
         }
     }
 
+    public func clearCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+    }
+
     public func updateAPIKey(_ newKey: String) {
         let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed != apiKey {
@@ -527,7 +532,9 @@ public actor GoogleWebTranslator {
         endpointURL: String = "https://translate.googleapis.com/translate_a/single",
         isClients5: Bool = false
     ) throws -> URLRequest {
-        var components = URLComponents(string: endpointURL)!
+        guard var components = URLComponents(string: endpointURL) else {
+            throw TranslationError.invalidEndpoint(endpointURL)
+        }
         if isClients5 {
             components.queryItems = [
                 URLQueryItem(name: "client", value: "dict-chrome-ex"),
@@ -778,6 +785,11 @@ public actor AppleNativeTranslator {
 
     public init() {}
 
+    public func clearCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+    }
+
     public static func detectSourceLanguage(for text: String) -> TranslationLanguageCode {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
@@ -942,6 +954,8 @@ public actor AppleNativeTranslator {
 public actor OpenAICompatibleTranslator: TranslationProvider {
     private var settings: TranslationSettings
     private var cache: [String: String] = [:]
+    private var cacheOrder: [String] = []
+    private let maxCacheEntries = 512
     private let session: URLSession
 
     public init(settings: TranslationSettings, session: URLSession = .shared) {
@@ -949,11 +963,19 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
         self.session = session
     }
 
+    public func clearCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+    }
+
     public func updateSettings(_ newSettings: TranslationSettings) {
         if newSettings.targetLanguage != settings.targetLanguage ||
             newSettings.targetLanguageCode != settings.targetLanguageCode ||
+            newSettings.endpointURL != settings.endpointURL ||
+            newSettings.apiKey != settings.apiKey ||
             newSettings.modelName != settings.modelName {
             cache.removeAll()
+            cacheOrder.removeAll()
         }
         self.settings = newSettings
     }
@@ -966,7 +988,8 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let useCache = (context?.isEmpty != false) && (glossaryPrompt?.isEmpty != false)
-        if useCache, let cached = cache[trimmed] {
+        let cacheKey = "\(settings.endpointURL)|\(settings.modelName)|\(trimmed)"
+        if useCache, let cached = cache[cacheKey] {
             return cached
         }
 
@@ -1025,7 +1048,14 @@ public actor OpenAICompatibleTranslator: TranslationProvider {
 
         let result = content.trimmingCharacters(in: .whitespacesAndNewlines)
         if useCache {
-            cache[trimmed] = result
+            if cache[cacheKey] == nil {
+                cacheOrder.append(cacheKey)
+            }
+            cache[cacheKey] = result
+            if cacheOrder.count > maxCacheEntries {
+                let oldest = cacheOrder.removeFirst()
+                cache.removeValue(forKey: oldest)
+            }
         }
         return result
     }
@@ -1376,7 +1406,10 @@ public actor UnifiedOnlineTranslator {
     }
 
     public func clearOnlineCaches() async {
+        await googleTranslator.clearCache()
+        await appleTranslator.clearCache()
         await microsoftTranslator.clearCache()
+        await openAITranslator.clearCache()
         await persistentCache?.clear()
     }
 

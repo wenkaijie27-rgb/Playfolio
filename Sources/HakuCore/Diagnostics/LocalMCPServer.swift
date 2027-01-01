@@ -186,24 +186,38 @@ public final class LocalMCPServer: @unchecked Sendable {
         newListener.start(queue: queue)
     }
 
-    private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        receiveHTTPRequest(on: connection, buffer: Data())
+    private final class TimeoutToken: @unchecked Sendable {
+        let workItem: DispatchWorkItem
+        init(workItem: DispatchWorkItem) { self.workItem = workItem }
+        func cancel() { workItem.cancel() }
     }
 
-    private func receiveHTTPRequest(on connection: NWConnection, buffer: Data) {
+    private func handleConnection(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        let work = DispatchWorkItem { [weak connection] in
+            connection?.cancel()
+        }
+        let timeoutToken = TimeoutToken(workItem: work)
+        queue.asyncAfter(deadline: .now() + 10.0, execute: work)
+        receiveHTTPRequest(on: connection, buffer: Data(), timeoutToken: timeoutToken)
+    }
+
+    private func receiveHTTPRequest(on connection: NWConnection, buffer: Data, timeoutToken: TimeoutToken) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self else {
+                timeoutToken.cancel()
                 connection.cancel()
                 return
             }
             if error != nil {
+                timeoutToken.cancel()
                 connection.cancel()
                 return
             }
             var acc = buffer
             if let data { acc.append(data) }
             if acc.count > Self.maxRequestBytes {
+                timeoutToken.cancel()
                 self.sendHTTPResponse(on: connection, status: "413 Payload Too Large", body: Data(#"{"error":"Payload too large"}"#.utf8))
                 return
             }
@@ -211,22 +225,45 @@ public final class LocalMCPServer: @unchecked Sendable {
             if let headerRange = acc.range(of: Data("\r\n\r\n".utf8)) {
                 let headerData = acc[..<headerRange.lowerBound]
                 let headerStr = String(decoding: headerData, as: UTF8.self)
-                let contentLength = Self.parseContentLength(from: headerStr)
                 let bodyStart = headerRange.upperBound
-                if acc.count - bodyStart >= contentLength {
-                    let bodyData = acc[bodyStart..<(bodyStart + contentLength)]
-                    Task {
-                        let (statusLine, responseBody) = await self.routeHTTPRequest(headerText: headerStr, body: Data(bodyData))
-                        self.sendHTTPResponse(on: connection, status: statusLine, body: responseBody)
+
+                if Self.isChunkedTransferEncoding(from: headerStr) {
+                    if let decoded = Self.decodeChunkedBody(acc[bodyStart...]) {
+                        timeoutToken.cancel()
+                        self.dispatchRoute(on: connection, headerStr: headerStr, body: decoded)
+                        return
                     }
-                    return
+                } else {
+                    let contentLength = Self.parseContentLength(from: headerStr)
+                    if contentLength > Self.maxRequestBytes {
+                        timeoutToken.cancel()
+                        self.sendHTTPResponse(on: connection, status: "413 Payload Too Large", body: Data(#"{"error":"Payload too large"}"#.utf8))
+                        return
+                    }
+                    if acc.count - bodyStart >= contentLength {
+                        timeoutToken.cancel()
+                        let bodyData = Data(acc[bodyStart..<(bodyStart + contentLength)])
+                        self.dispatchRoute(on: connection, headerStr: headerStr, body: bodyData)
+                        return
+                    }
                 }
             }
 
             if isComplete {
+                timeoutToken.cancel()
                 self.sendHTTPResponse(on: connection, status: "400 Bad Request", body: Data(#"{"error":"Incomplete HTTP request"}"#.utf8))
             } else {
-                self.receiveHTTPRequest(on: connection, buffer: acc)
+                self.receiveHTTPRequest(on: connection, buffer: acc, timeoutToken: timeoutToken)
+            }
+        }
+    }
+
+    private func dispatchRoute(on connection: NWConnection, headerStr: String, body: Data) {
+        // Offload potentially blocking diagnosticsStore disk reads off Swift's cooperative pool.
+        DispatchQueue.global(qos: .userInitiated).async {
+            Task {
+                let (statusLine, responseBody) = await self.routeHTTPRequest(headerText: headerStr, body: body)
+                self.sendHTTPResponse(on: connection, status: statusLine, body: responseBody)
             }
         }
     }
@@ -498,6 +535,41 @@ public final class LocalMCPServer: @unchecked Sendable {
             "error": ["code": code, "message": message]
         ]
         return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+
+    private static func isChunkedTransferEncoding(from headerText: String) -> Bool {
+        for line in headerText.components(separatedBy: "\r\n") {
+            let lower = line.lowercased()
+            if lower.hasPrefix("transfer-encoding:") && lower.contains("chunked") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func decodeChunkedBody(_ raw: Data.SubSequence) -> Data? {
+        var out = Data()
+        var idx = raw.startIndex
+        let crlf = Data("\r\n".utf8)
+        while idx < raw.endIndex {
+            guard let lineEnd = raw[idx...].range(of: crlf) else { return nil }
+            let sizeText = String(decoding: raw[idx..<lineEnd.lowerBound], as: UTF8.self)
+                .split(separator: ";", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            guard let chunkSize = Int(sizeText, radix: 16), chunkSize >= 0 else { return nil }
+            idx = lineEnd.upperBound
+            if chunkSize == 0 {
+                // Terminal zero chunk; verify closing CRLF arrived.
+                return raw[idx...].count >= 2 ? out : nil
+            }
+            guard let chunkEnd = raw.index(idx, offsetBy: chunkSize, limitedBy: raw.endIndex),
+                  let afterChunk = raw.index(chunkEnd, offsetBy: 2, limitedBy: raw.endIndex) else {
+                return nil
+            }
+            out.append(raw[idx..<chunkEnd])
+            idx = afterChunk
+        }
+        return nil
     }
 
     private static func parseContentLength(from headerText: String) -> Int {

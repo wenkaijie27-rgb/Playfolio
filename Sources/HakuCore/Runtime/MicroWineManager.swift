@@ -1077,11 +1077,17 @@ public struct MicroWineManager: Sendable {
         }.value
     }
 
-    public func killWineserver(prefixURL: URL, wineExecutable: URL) {
+    public func killWineserver(prefixURL: URL, wineExecutable: URL, force: Bool = false) {
         guard let wineserver = companionBinary("wineserver", near: wineExecutable) else { return }
         var env = ProcessInfo.processInfo.environment
         env["WINEPREFIX"] = prefixURL.path
-        _ = try? Self.runSync(executable: wineserver, args: ["-k"], cwd: prefixURL, env: env)
+        let binPath = wineExecutable.deletingLastPathComponent().path
+        env["PATH"] = "\(binPath):\(env["PATH"] ?? "/usr/bin:/bin")"
+        if let libDir = wineLibraryDirectory(near: wineExecutable) {
+            env["DYLD_FALLBACK_LIBRARY_PATH"] = "\(libDir.path):/usr/lib"
+        }
+        let args = force ? ["-k9"] : ["-k"]
+        _ = try? Self.runSync(executable: wineserver, args: args, cwd: prefixURL, env: env, timeoutSeconds: 4.0)
     }
 
     public func resetPrefix(at prefixURL: URL, wineExecutable: URL?) throws {
@@ -1099,7 +1105,8 @@ public struct MicroWineManager: Sendable {
         }
     }
 
-    public func launchWinecfg(prefixURL: URL, wineExecutable: URL) throws {
+    @discardableResult
+    public func launchWinecfg(prefixURL: URL, wineExecutable: URL) throws -> pid_t {
         let fm = FileManager.default
         try fm.createDirectory(at: prefixURL, withIntermediateDirectories: true)
 
@@ -1121,6 +1128,7 @@ public struct MicroWineManager: Sendable {
         proc.currentDirectoryURL = prefixURL
         proc.environment = env
         try proc.run()
+        return proc.processIdentifier
     }
 
     // MARK: - DXMT Companion Installer (Direct3D 10/11 -> Metal)
@@ -1281,21 +1289,22 @@ public struct MicroWineManager: Sendable {
         executable: URL,
         args: [String],
         cwd: URL,
-        env: [String: String]
+        env: [String: String],
+        timeoutSeconds: TimeInterval? = nil
     ) throws -> String {
-        let proc = Process()
-        proc.executableURL = executable
-        proc.arguments = args
-        proc.currentDirectoryURL = cwd
-        proc.environment = env
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        try proc.run()
-        proc.waitUntilExit()
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        if proc.terminationStatus != 0 {
-            throw MicroWineError.toolFailed("\(executable.lastPathComponent) exited \(proc.terminationStatus): \(output.prefix(400))")
+        let result = try ProcessRunner.runSync(
+            executable: executable,
+            arguments: args,
+            workingDirectory: cwd,
+            environment: env,
+            timeoutSeconds: timeoutSeconds
+        )
+        let output = result.combinedOutput
+        if result.timedOut {
+            throw MicroWineError.toolFailed("\(executable.lastPathComponent) timed out: \(output.prefix(400))")
+        }
+        if result.exitCode != 0 {
+            throw MicroWineError.toolFailed("\(executable.lastPathComponent) exited \(result.exitCode): \(output.prefix(400))")
         }
         return output
     }

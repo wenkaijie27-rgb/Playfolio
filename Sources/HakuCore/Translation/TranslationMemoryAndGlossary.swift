@@ -237,7 +237,7 @@ public actor PersistentTranslationCache {
     private var flushTask: Task<Void, Never>?
 
     public init(fileURL: URL? = nil, maxEntries: Int = 4000) {
-        self.maxEntries = max(100, maxEntries)
+        self.maxEntries = max(1, maxEntries)
         if let fileURL {
             self.fileURL = fileURL
         } else {
@@ -273,16 +273,23 @@ public actor PersistentTranslationCache {
 
     public func lookup(key: String) -> String? {
         loadIfNeeded()
-        return entries[key]
+        guard let val = entries[key] else { return nil }
+        // True LRU: move accessed key to most-recently-used position.
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+        }
+        order.append(key)
+        return val
     }
 
     public func store(key: String, value: String) {
         loadIfNeeded()
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if entries[key] == nil {
-            order.append(key)
+        if entries[key] != nil, let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
         }
+        order.append(key)
         entries[key] = trimmed
         if order.count > maxEntries {
             let overflow = order.count - maxEntries
@@ -322,6 +329,16 @@ public actor PersistentTranslationCache {
         } catch {
             // Non-fatal persistence failure
         }
+    }
+
+    /// Best-effort synchronous flush for `applicationWillTerminate`.
+    public nonisolated func flushSync(timeout: TimeInterval = 0.5) {
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            await self.flushNow()
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + timeout)
     }
 
     private func scheduleFlush() {

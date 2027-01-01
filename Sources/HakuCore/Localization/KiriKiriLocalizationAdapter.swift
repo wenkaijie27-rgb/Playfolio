@@ -413,8 +413,12 @@ enum KiriKiriAdapter {
         var sawEncrypted = false
         var encryptedName = xp3Files.first!.lastPathComponent
 
+        let stdRoot = rootURL.standardizedFileURL.path
         for xp3URL in xp3Files {
-            let archiveName = xp3URL.lastPathComponent
+            let stdXP3 = xp3URL.standardizedFileURL.path
+            let archiveName = stdXP3.hasPrefix(stdRoot + "/")
+                ? String(stdXP3.dropFirst(stdRoot.count + 1))
+                : xp3URL.lastPathComponent
             let entries: [XP3EntryInfo]
             do {
                 entries = try XP3ArchiveCodec.readIndex(from: xp3URL)

@@ -4,6 +4,8 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
     // General & Lifecycle
     case appLanguage
     case keepResidentInMenuBar
+    case confirmQuitWithRunningGames
+    case customRuntimesRootPath
     case autoCheckAppUpdates
     case autoDownloadAppUpdates
     case persistentSigning
@@ -66,6 +68,8 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .appLanguage: "section-language"
         case .keepResidentInMenuBar: "section-resident"
+        case .confirmQuitWithRunningGames: "section-quit-confirm"
+        case .customRuntimesRootPath: "section-resident"
         case .autoCheckAppUpdates, .autoDownloadAppUpdates, .persistentSigning, .signingP12Transfer: "section-updates"
         case .screenRecordingPermission, .accessibilityPermission: "section-permissions"
         case .settingsBackup, .restoreAllDefaults: "section-backup"
@@ -133,6 +137,24 @@ public enum SettingsSearchCatalog {
             subtitleZh: "关闭窗口继续托管游戏与 ⇧⌘T 全局热键",
             subtitleEn: "Keep running games and ⇧⌘T hotkey active when window closes",
             keywords: ["resident", "menu bar", "background", "close", "常驻", "菜单栏", "后台", "关闭"],
+            isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .confirmQuitWithRunningGames,
+            categoryZh: "通用", categoryEn: "General",
+            titleZh: "有运行中游戏时退出前确认", titleEn: "Confirm Quit While Games Run",
+            subtitleZh: "退出前弹出确认，避免误关尚未存档的游戏与 Wine 进程",
+            subtitleEn: "Confirm before quitting active games and stopping Wine processes",
+            keywords: ["quit", "confirm", "exit", "wine", "退出", "确认", "防误关", "进程"],
+            isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .customRuntimesRootPath,
+            categoryZh: "通用", categoryEn: "General",
+            titleZh: "受管运行时存储目录（支持外置硬盘）", titleEn: "Managed Runtimes Storage Folder",
+            subtitleZh: "可在「运行时管理」中将外置引擎迁移至外置硬盘",
+            subtitleEn: "Move managed runtimes to an external drive in Runtime Manager",
+            keywords: ["runtime", "storage", "external", "drive", "disk", "path", "外置", "硬盘", "目录", "路径", "迁移", "存储"],
             isAdvanced: false, targetSection: "general"
         ),
         SettingsSearchDescriptor(

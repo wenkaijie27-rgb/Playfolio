@@ -137,6 +137,23 @@ struct SettingsSearchResultsView: View {
                 }
             ))
 
+        case .confirmQuitWithRunningGames:
+            HakuToggleSwitch(isOn: Binding(
+                get: { appState.settings.confirmQuitWithRunningGames },
+                set: { val in
+                    appState.recordSettingsChange(scope: .general, titleZh: "切换退出确认", titleEn: "Toggle Quit Confirmation", notifyInline: true) {
+                        appState.settings.confirmQuitWithRunningGames = val
+                    }
+                }
+            ))
+
+        case .customRuntimesRootPath:
+            Button(t("前往运行时管理", "Open Runtime Manager")) {
+                appState.showMainWindow(section: .runtimes)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
         case .autoCheckAppUpdates:
             HakuToggleSwitch(isOn: Binding(
                 get: { appState.settings.autoCheckAppUpdates },

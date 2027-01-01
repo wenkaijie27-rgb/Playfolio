@@ -46,6 +46,7 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
     public var diagnosticLogMaxSessionsPerGame: Int?
     public var diagnosticLogMaxAgeDays: Int?
     public var diagnosticLogMaxSizeMB: Int?
+    public var customRuntimesRootPath: String?
 
     public init(
         appLanguage: AppLanguage,
@@ -88,7 +89,8 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
         enableLocalMCPServer: Bool? = nil,
         diagnosticLogMaxSessionsPerGame: Int? = nil,
         diagnosticLogMaxAgeDays: Int? = nil,
-        diagnosticLogMaxSizeMB: Int? = nil
+        diagnosticLogMaxSizeMB: Int? = nil,
+        customRuntimesRootPath: String? = nil
     ) {
         self.appLanguage = appLanguage
         self.appAppearanceMode = appAppearanceMode
@@ -134,6 +136,7 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
         self.diagnosticLogMaxSessionsPerGame = diagnosticLogMaxSessionsPerGame
         self.diagnosticLogMaxAgeDays = diagnosticLogMaxAgeDays
         self.diagnosticLogMaxSizeMB = diagnosticLogMaxSizeMB
+        self.customRuntimesRootPath = customRuntimesRootPath
     }
 }
 
@@ -149,6 +152,18 @@ public struct TranslationBackupSnapshot: Codable, Equatable, Sendable {
     public var autoFallbackToGoogleIfAppleUnavailable: Bool?
     public var enableLiveOCRTranslation: Bool?
     public var googleAPIKey: String?
+    // Stage 2 fields (optional for backwards compatibility)
+    public var textProcessing: TextProcessingOptions?
+    public var enablePersistentCache: Bool?
+    public var llmContextWindowSize: Int?
+    public var secondaryComparisonEngine: OnlineTranslationEngine?
+    public var enableSystemTTS: Bool?
+    public var ttsSpeakOriginal: Bool?
+    public var ttsSpeechRate: Double?
+    public var enableInteractiveWordLookup: Bool?
+    public var enableJapaneseFurigana: Bool?
+    public var ocrSimilarityThreshold: Double?
+    public var defaultInputSourceMode: LiveInputSourceMode?
 
     public init(from settings: TranslationSettings, includeAPIKey: Bool) {
         self.endpointURL = settings.endpointURL
@@ -162,6 +177,17 @@ public struct TranslationBackupSnapshot: Codable, Equatable, Sendable {
         self.autoFallbackToGoogleIfAppleUnavailable = settings.autoFallbackToGoogleIfAppleUnavailable
         self.enableLiveOCRTranslation = settings.enableLiveOCRTranslation
         self.googleAPIKey = includeAPIKey && !settings.googleAPIKey.isEmpty ? settings.googleAPIKey : nil
+        self.textProcessing = settings.textProcessing
+        self.enablePersistentCache = settings.enablePersistentCache
+        self.llmContextWindowSize = settings.llmContextWindowSize
+        self.secondaryComparisonEngine = settings.secondaryComparisonEngine
+        self.enableSystemTTS = settings.enableSystemTTS
+        self.ttsSpeakOriginal = settings.ttsSpeakOriginal
+        self.ttsSpeechRate = settings.ttsSpeechRate
+        self.enableInteractiveWordLookup = settings.enableInteractiveWordLookup
+        self.enableJapaneseFurigana = settings.enableJapaneseFurigana
+        self.ocrSimilarityThreshold = settings.ocrSimilarityThreshold
+        self.defaultInputSourceMode = settings.defaultInputSourceMode
     }
 
     public func applying(to current: TranslationSettings) -> TranslationSettings {
@@ -188,6 +214,17 @@ public struct TranslationBackupSnapshot: Codable, Equatable, Sendable {
         if let googleAPIKey, !googleAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             next.googleAPIKey = googleAPIKey
         }
+        if let textProcessing { next.textProcessing = textProcessing }
+        if let enablePersistentCache { next.enablePersistentCache = enablePersistentCache }
+        if let llmContextWindowSize { next.llmContextWindowSize = max(0, min(12, llmContextWindowSize)) }
+        next.secondaryComparisonEngine = secondaryComparisonEngine
+        if let enableSystemTTS { next.enableSystemTTS = enableSystemTTS }
+        if let ttsSpeakOriginal { next.ttsSpeakOriginal = ttsSpeakOriginal }
+        if let ttsSpeechRate { next.ttsSpeechRate = max(0.25, min(0.72, ttsSpeechRate)) }
+        if let enableInteractiveWordLookup { next.enableInteractiveWordLookup = enableInteractiveWordLookup }
+        if let enableJapaneseFurigana { next.enableJapaneseFurigana = enableJapaneseFurigana }
+        if let ocrSimilarityThreshold { next.ocrSimilarityThreshold = max(0.55, min(0.98, ocrSimilarityThreshold)) }
+        if let defaultInputSourceMode { next.defaultInputSourceMode = defaultInputSourceMode }
         return next
     }
 }
@@ -389,14 +426,15 @@ extension AppSettings {
             pinnedMenuBarItems: pinnedMenuBarItems,
             showTelemetryInMenuBarOnlyWhenGaming: showTelemetryInMenuBarOnlyWhenGaming,
             catalogSources: catalogSources,
-            communityFeeds: communityFeeds.isEmpty ? nil : communityFeeds,
+            communityFeeds: communityFeeds,
             runtimeDefaults: runtimeDefaults,
             showAdvancedDeveloperTools: showAdvancedDeveloperTools,
-            localSourceRepoPath: localSourceRepoPath.isEmpty ? nil : localSourceRepoPath,
+            localSourceRepoPath: localSourceRepoPath,
             enableLocalMCPServer: enableLocalMCPServer,
             diagnosticLogMaxSessionsPerGame: diagnosticLogMaxSessionsPerGame,
             diagnosticLogMaxAgeDays: diagnosticLogMaxAgeDays,
-            diagnosticLogMaxSizeMB: diagnosticLogMaxSizeMB
+            diagnosticLogMaxSizeMB: diagnosticLogMaxSizeMB,
+            customRuntimesRootPath: customRuntimesRootPath
         )
     }
 
@@ -472,6 +510,9 @@ extension AppSettings {
         }
         if let maxMB = snapshot.diagnosticLogMaxSizeMB {
             diagnosticLogMaxSizeMB = maxMB
+        }
+        if let rtRoot = snapshot.customRuntimesRootPath {
+            customRuntimesRootPath = rtRoot
         }
         applyCatalogSources(snapshot.catalogSources)
     }

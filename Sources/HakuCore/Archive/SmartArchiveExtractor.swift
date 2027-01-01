@@ -381,23 +381,19 @@ public struct SmartArchiveExtractor: Sendable {
             throw ArchiveExtractorError.externalToolMissing(ext)
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: toolPath)
+        let args: [String]
         if toolPath.hasSuffix("unar") {
-            process.arguments = ["-o", destinationURL.path, "-force-overwrite", archiveURL.path]
+            args = ["-o", destinationURL.path, "-force-overwrite", archiveURL.path]
         } else {
-            process.arguments = ["x", archiveURL.path, "-o\(destinationURL.path)", "-y"]
+            args = ["x", archiveURL.path, "-o\(destinationURL.path)", "-y"]
         }
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        process.waitUntilExit()
+        let result = try ProcessRunner.runSync(
+            executablePath: toolPath,
+            arguments: args
+        )
 
-        if process.terminationStatus != 0 {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output = String(decoding: data, as: UTF8.self)
-            throw ArchiveExtractorError.externalToolFailed(process.terminationStatus, output)
+        if result.exitCode != 0 {
+            throw ArchiveExtractorError.externalToolFailed(result.exitCode, result.combinedOutput)
         }
 
         let count = (try? fm.subpathsOfDirectory(atPath: destinationURL.path).count) ?? 0

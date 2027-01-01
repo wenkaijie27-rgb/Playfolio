@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Security
 
 public enum AppSignatureStatus: Equatable, Sendable {
     case persistentLocal(identity: String)
@@ -108,32 +109,32 @@ public final class LocalSigningManager {
                 return
             }
 
-            let exportRes = await Task.detached(priority: .userInitiated) {
-                Self.runProcess(
-                    executable: "/usr/bin/security",
-                    arguments: [
-                        "export",
-                        "-k", keychainPath,
-                        "-t", "identities",
-                        "-f", "pkcs12",
-                        "-P", trimmedPass,
-                        "-o", destinationURL.path
-                    ]
-                )
+            let exportResult = await Task.detached(priority: .userInitiated) { () -> P12ExportResult in
+                Self.exportOnlyHakuPlayIdentityPKCS12(passphrase: trimmedPass)
             }.value
 
-            if exportRes.code == 0 {
+            switch exportResult {
+            case .success(let p12Data):
+                do {
+                    try p12Data.write(to: destinationURL, options: .atomic)
+                    self.statusMessage = L10n.t(
+                        "已仅导出「\(Self.certificateCommonName)」加密签名证书 (.p12) ✓：可在另一台 Mac 导入以共享持久签名身份。",
+                        "Exported only \"\(Self.certificateCommonName)\" encrypted certificate (.p12) ✓: import on another Mac to share your persistent signing identity.",
+                        language
+                    )
+                    onFinished?(true)
+                } catch {
+                    self.statusMessage = L10n.t(
+                        "写入 .p12 文件失败：\(error.localizedDescription)",
+                        "Failed to write .p12 file: \(error.localizedDescription)",
+                        language
+                    )
+                    onFinished?(false)
+                }
+            case .failure(let detail):
                 self.statusMessage = L10n.t(
-                    "已导出加密签名证书 (.p12) ✓：可在另一台 Mac 导入以共享持久签名身份。",
-                    "Exported encrypted signing certificate (.p12) ✓: import on another Mac to share your persistent signing identity.",
-                    language
-                )
-                onFinished?(true)
-            } else {
-                let detail = exportRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.statusMessage = L10n.t(
-                    "导出 .p12 失败：\(detail.isEmpty ? "exit \(exportRes.code)" : detail)",
-                    "Failed to export .p12: \(detail.isEmpty ? "exit \(exportRes.code)" : detail)",
+                    "导出 .p12 失败：\(detail)",
+                    "Failed to export .p12: \(detail)",
                     language
                 )
                 onFinished?(false)
@@ -581,21 +582,68 @@ public final class LocalSigningManager {
         executable: String,
         arguments: [String]
     ) -> (code: Int32, output: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = arguments
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
         do {
-            try proc.run()
-            proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (proc.terminationStatus, out)
+            let result = try ProcessRunner.runSync(executablePath: executable, arguments: arguments)
+            let out = result.combinedOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (result.exitCode, out)
         } catch {
             return (-1, error.localizedDescription)
         }
+    }
+
+    private enum P12ExportResult: Sendable {
+        case success(Data)
+        case failure(String)
+    }
+
+    /// Strictly exports ONLY the `HakuPlay Local Dev` identity (certificate + private key) using
+    /// Security.framework so other login keychain identities are NEVER leaked into the .p12 file,
+    /// and the passphrase is never passed on a process command line.
+    private nonisolated static func exportOnlyHakuPlayIdentityPKCS12(passphrase: String) -> P12ExportResult {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassIdentity,
+            kSecMatchLimit: kSecMatchLimitAll,
+            kSecReturnRef: true
+        ]
+        var resultRef: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &resultRef)
+        guard status == errSecSuccess, let items = resultRef as? [SecIdentity] else {
+            return .failure("No matching signing identity found in Keychain (OSStatus \(status)).")
+        }
+
+        var matchedIdentity: SecIdentity?
+        for identity in items {
+            var cert: SecCertificate?
+            if SecIdentityCopyCertificate(identity, &cert) == errSecSuccess,
+               let cert,
+               let summary = SecCertificateCopySubjectSummary(cert) as String?,
+               summary == certificateCommonName {
+                matchedIdentity = identity
+                break
+            }
+        }
+
+        guard let targetIdentity = matchedIdentity else {
+            return .failure("Signing identity \"\(certificateCommonName)\" was not found in Keychain.")
+        }
+
+        var keyParams = SecItemImportExportKeyParameters()
+        keyParams.version = UInt32(SEC_KEY_IMPORT_EXPORT_PARAMS_VERSION)
+        keyParams.passphrase = Unmanaged.passRetained(passphrase as CFString)
+        defer { keyParams.passphrase?.release() }
+
+        var exportedData: CFData?
+        let exportStatus = SecItemExport(
+            [targetIdentity] as CFArray,
+            .formatPKCS12,
+            [],
+            &keyParams,
+            &exportedData
+        )
+        guard exportStatus == errSecSuccess, let data = exportedData as Data? else {
+            return .failure("SecItemExport failed with OSStatus \(exportStatus).")
+        }
+        return .success(data)
     }
 
     private nonisolated static func runAdminShellScript(_ script: String) -> (code: Int32, output: String) {

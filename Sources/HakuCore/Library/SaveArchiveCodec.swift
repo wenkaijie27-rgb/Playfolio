@@ -405,18 +405,10 @@ public struct SaveArchiveCodec: Sendable {
     }
 
     private func runDitto(arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: Self.dittoPath)
-        process.arguments = arguments
-        let stderrPipe = Pipe()
-        process.standardError = stderrPipe
-        process.standardOutput = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        if process.terminationStatus != 0 {
-            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            let msg = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw SaveArchiveError.archiveToolFailed(msg.isEmpty ? "exit code \(process.terminationStatus)" : msg)
+        let result = try ProcessRunner.runSync(executablePath: Self.dittoPath, arguments: arguments)
+        if result.exitCode != 0 {
+            let msg = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw SaveArchiveError.archiveToolFailed(msg.isEmpty ? "exit code \(result.exitCode)" : msg)
         }
     }
 

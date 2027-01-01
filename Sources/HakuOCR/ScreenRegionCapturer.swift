@@ -303,19 +303,31 @@ public final class ScreenRegionCapturer: @unchecked Sendable {
             cachedWindows.withLock { $0[windowID] = found }
         }
 
+        // Refresh live Quartz window bounds so resized or cross-display windows never capture stale dimensions.
+        let liveFrame: CGRect = {
+            if let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+               let info = list.first,
+               let dict = info[kCGWindowBounds as String] as? NSDictionary,
+               let rect = CGRect(dictionaryRepresentation: dict),
+               rect.width > 10, rect.height > 10 {
+                return rect
+            }
+            return scWindow.frame
+        }()
+
         let scale = await MainActor.run {
             Self.updateCachedPrimaryScreenHeight()
-            let center = CGPoint(x: scWindow.frame.midX, y: scWindow.frame.midY)
+            let center = CGPoint(x: liveFrame.midX, y: liveFrame.midY)
             let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
             let appKitCenter = CGPoint(x: center.x, y: primaryHeight - center.y)
             return NSScreen.screens.first(where: { $0.frame.contains(appKitCenter) })?.backingScaleFactor ?? 2.0
         }
 
-        func captureImage(for targetWin: SCWindow) async throws -> CGImage {
+        func captureImage(for targetWin: SCWindow, frame: CGRect) async throws -> CGImage {
             let filter = SCContentFilter(desktopIndependentWindow: targetWin)
             let config = SCStreamConfiguration()
-            let targetW = max(1, Int(targetWin.frame.width * scale))
-            let targetH = max(1, Int(targetWin.frame.height * scale))
+            let targetW = max(1, Int((frame.width * scale).rounded()))
+            let targetH = max(1, Int((frame.height * scale).rounded()))
             config.width = min(targetW, 3840)
             config.height = min(targetH, 2400)
             config.showsCursor = false
@@ -325,7 +337,7 @@ public final class ScreenRegionCapturer: @unchecked Sendable {
 
         let fullImage: CGImage
         do {
-            fullImage = try await captureImage(for: scWindow)
+            fullImage = try await captureImage(for: scWindow, frame: liveFrame)
         } catch {
             guard usedCache else { throw error }
             _ = cachedWindows.withLock { $0.removeValue(forKey: windowID) }
@@ -334,7 +346,7 @@ public final class ScreenRegionCapturer: @unchecked Sendable {
                 throw ScreenCaptureError.windowNotFound
             }
             cachedWindows.withLock { $0[windowID] = freshWin }
-            fullImage = try await captureImage(for: freshWin)
+            fullImage = try await captureImage(for: freshWin, frame: freshWin.frame)
         }
         if case .fullWindow = region {
             return fullImage

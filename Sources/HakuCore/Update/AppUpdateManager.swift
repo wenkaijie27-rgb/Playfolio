@@ -377,7 +377,7 @@ public final class AppUpdateManager {
         let targetParent = (targetAppPath as NSString).deletingLastPathComponent
         let fm = FileManager.default
         let pid = ProcessInfo.processInfo.processIdentifier
-        let stageDir = URL(fileURLWithPath: stagedAppPath).deletingLastPathComponent().deletingLastPathComponent().path
+        let stageDir = stagingRootDir?.path ?? URL(fileURLWithPath: stagedAppPath).deletingLastPathComponent().deletingLastPathComponent().path
         let helperScriptURL = fm.temporaryDirectory.appendingPathComponent("hakuplay_apply_update_\(UUID().uuidString).sh")
         let needsAdmin = !fm.isWritableFile(atPath: targetParent) || !fm.isWritableFile(atPath: targetAppPath)
 
@@ -389,48 +389,47 @@ public final class AppUpdateManager {
             needsAdmin: needsAdmin
         )
 
-        do {
-            try script.write(to: helperScriptURL, atomically: true, encoding: .utf8)
-            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperScriptURL.path)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try script.write(to: helperScriptURL, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperScriptURL.path)
 
-            if needsAdmin {
-                let prepScript = Self.makeImmediateAdminSwapPreparation(
-                    stagedAppPath: stagedAppPath,
-                    targetAppPath: targetAppPath
-                )
-                let escaped = prepScript
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "\"", with: "\\\"")
-                let appleScript = "do shell script \"\(escaped)\" with administrator privileges"
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                proc.arguments = ["-e", appleScript]
-                try proc.run()
-                proc.waitUntilExit()
-                guard proc.terminationStatus == 0 else {
-                    state = .failed(L10n.t(
-                        "未获管理员权限，无法替换受保护目录中的 \(release.assetName ?? PlayfolioBrand.name)。",
-                        "Administrator authorization is required to replace \(release.assetName ?? PlayfolioBrand.name).",
-                        language
-                    ))
-                    return
+                if needsAdmin {
+                    let prepScript = Self.makeImmediateAdminSwapPreparation(
+                        stagedAppPath: stagedAppPath,
+                        targetAppPath: targetAppPath
+                    )
+                    let escaped = prepScript
+                        .replacingOccurrences(of: "\\", with: "\\\\")
+                        .replacingOccurrences(of: "\"", with: "\\\"")
+                    let appleScript = "do shell script \"\(escaped)\" with administrator privileges"
+                    let res = try await Self.runTool(executable: "/usr/bin/osascript", arguments: ["-e", appleScript])
+                    guard res.code == 0 else {
+                        self.state = .failed(L10n.t(
+                            "未获管理员权限，无法替换受保护目录中的 \(release.assetName ?? PlayfolioBrand.name)。",
+                            "Administrator authorization is required to replace \(release.assetName ?? PlayfolioBrand.name).",
+                            language
+                        ))
+                        return
+                    }
                 }
+
+                let launcher = Process()
+                launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
+                launcher.arguments = [helperScriptURL.path]
+                launcher.standardOutput = FileHandle.nullDevice
+                launcher.standardError = FileHandle.nullDevice
+                try launcher.run()
+
+                NSApp.terminate(nil)
+            } catch {
+                self.state = .failed(L10n.t(
+                    "启动更新替换器失败：\(error.localizedDescription)",
+                    "Failed to start update installer: \(error.localizedDescription)",
+                    language
+                ))
             }
-
-            let launcher = Process()
-            launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
-            launcher.arguments = [helperScriptURL.path]
-            launcher.standardOutput = FileHandle.nullDevice
-            launcher.standardError = FileHandle.nullDevice
-            try launcher.run()
-
-            NSApp.terminate(nil)
-        } catch {
-            state = .failed(L10n.t(
-                "启动更新替换器失败：\(error.localizedDescription)",
-                "Failed to start update installer: \(error.localizedDescription)",
-                language
-            ))
         }
     }
 
@@ -721,6 +720,9 @@ public final class AppUpdateManager {
           fi
           sleep 0.1
         done
+        if kill -0 \(oldPID) 2>/dev/null; then
+          exit 1
+        fi
         \(swapBlock)
         rm -rf '\(escStageDir)' "$0" 2>/dev/null || true
         open -n '\(escTarget)'
@@ -733,11 +735,37 @@ public final class AppUpdateManager {
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws {
         final class Delegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-            var continuation: CheckedContinuation<URL, Error>?
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<URL, Error>?
+            var activeTask: URLSessionDownloadTask?
             let onFraction: @Sendable (Double) -> Void
+
             init(onFraction: @escaping @Sendable (Double) -> Void) {
                 self.onFraction = onFraction
             }
+
+            func setContinuation(_ cont: CheckedContinuation<URL, Error>) {
+                lock.withLock { continuation = cont }
+            }
+
+            func setTask(_ task: URLSessionDownloadTask) {
+                lock.withLock { activeTask = task }
+            }
+
+            func cancel() {
+                let task = lock.withLock { activeTask }
+                task?.cancel()
+            }
+
+            private func resumeOnce(with result: Result<URL, Error>) {
+                let cont: CheckedContinuation<URL, Error>? = lock.withLock {
+                    let c = continuation
+                    continuation = nil
+                    return c
+                }
+                cont?.resume(with: result)
+            }
+
             func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
                 if totalBytesExpectedToWrite > 0 {
                     onFraction(min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))))
@@ -747,17 +775,14 @@ public final class AppUpdateManager {
                 let copyURL = FileManager.default.temporaryDirectory.appendingPathComponent("dl_haku_upd_\(UUID().uuidString).zip")
                 do {
                     try FileManager.default.copyItem(at: location, to: copyURL)
-                    continuation?.resume(returning: copyURL)
-                    continuation = nil
+                    resumeOnce(with: .success(copyURL))
                 } catch {
-                    continuation?.resume(throwing: error)
-                    continuation = nil
+                    resumeOnce(with: .failure(error))
                 }
             }
             func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
                 if let error {
-                    continuation?.resume(throwing: error)
-                    continuation = nil
+                    resumeOnce(with: .failure(error))
                 }
             }
         }
@@ -766,10 +791,20 @@ public final class AppUpdateManager {
         let session = URLSession(configuration: .default, delegate: box, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
-        let tempLocation: URL = try await withCheckedThrowingContinuation { cont in
-            box.continuation = cont
-            let req = URLRequest(url: remoteURL, timeoutInterval: 60)
-            session.downloadTask(with: req).resume()
+        let tempLocation: URL = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                box.setContinuation(cont)
+                let req = URLRequest(url: remoteURL, timeoutInterval: 60)
+                let task = session.downloadTask(with: req)
+                box.setTask(task)
+                if Task.isCancelled {
+                    task.cancel()
+                } else {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            box.cancel()
         }
 
         let fm = FileManager.default
@@ -784,17 +819,9 @@ public final class AppUpdateManager {
         arguments: [String]
     ) async throws -> (code: Int32, output: String) {
         try await Task.detached(priority: .userInitiated) {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: executable)
-            proc.arguments = arguments
-            let pipe = Pipe()
-            proc.standardOutput = pipe
-            proc.standardError = pipe
-            try proc.run()
-            proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (proc.terminationStatus, out)
+            let result = try ProcessRunner.runSync(executablePath: executable, arguments: arguments)
+            let out = result.combinedOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (result.exitCode, out)
         }.value
     }
 }

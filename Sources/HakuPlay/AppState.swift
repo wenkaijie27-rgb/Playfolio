@@ -111,8 +111,9 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
             ]
         case .translationOCR:
             [
-                L10n.t("实时 AI 备选翻译接口与开关", "Live AI fallback endpoint & toggle", lang),
-                L10n.t("目标翻译语言与模型名", "Target language & model name", lang)
+                L10n.t("默认在线翻译引擎与语种", "Default online translation engine & languages", lang),
+                L10n.t("文本清洗、缓存、上下文窗口与双引擎对照", "Text processing, cache, context window & dual comparison", lang),
+                L10n.t("零模型分词、假名与系统朗读设置", "Word lookup, Furigana & system TTS settings", lang)
             ]
         case .backupReset:
             [
@@ -183,6 +184,10 @@ public final class AppState {
     public var games: [GameEntry] = [] {
         didSet { syncMCPReadSnapshot() }
     }
+    public var missingGamePaths: Set<UUID> = []
+    public var libraryLoadCorruptBackupPath: String?
+    public var pendingBatchRelocatePrompt: (oldPrefix: String, newPrefix: String, count: Int)?
+    public var isRelocatingRuntimes: Bool = false
     public var resolvedRuntimes: [ResolvedRuntime] = []
     private var resolvedRuntimeMap: [RuntimeBackend: ResolvedRuntime] = [:]
     public var totalManagedRuntimeBytes: Int64 = 0
@@ -262,14 +267,14 @@ public final class AppState {
     public let nativeLocalizationEngine = NativeLocalizationEngine()
     public let hardwareProfile = HardwareProfile.current()
     public let libraryStore = GameLibraryStore()
-    public let saveManager = SaveManager()
-    public let runtimeRegistry = RuntimeRegistry()
-    public let storageManager: RuntimeStorageManager
-    public let installManager: RuntimeInstallManager
+    public var saveManager: SaveManager
+    public var runtimeRegistry: RuntimeRegistry
+    public var storageManager: RuntimeStorageManager
+    public var installManager: RuntimeInstallManager
     public let updateChecker: RuntimeUpdateChecker
     public let localSigningManager = LocalSigningManager()
     public let appUpdateManager: AppUpdateManager
-    public let microWineManager: MicroWineManager
+    public var microWineManager: MicroWineManager
     public let telemetryMonitor = GameTelemetryMonitor()
     public let permissionsManager = SystemPermissionsManager()
     public var selectedControlSessionID: UUID?
@@ -284,6 +289,10 @@ public final class AppState {
 
     private var webControllers: [UUID: WebGameWindowController] = [:]
     private var dialogueTailers: [UUID: LiveDialogueFileTailer] = [:]
+    private var trackedAuxiliaryPIDs: Set<pid_t> = []
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var lastLiveDiagnosticScanBySession: [UUID: CFAbsoluteTime] = [:]
     private var ocrController: OCROverlayWindowController?
     private var dxmtInstallTask: Task<Void, Never>?
     private var directDownloadTask: Task<Void, Never>?
@@ -303,7 +312,9 @@ public final class AppState {
     private static let translationSettingsDefaultsKey = "HakuPlay.TranslationSettings"
 
     public init() {
-        let saveMgr = SaveManager()
+        let customRuntimesStr = settings.customRuntimesRootPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customRuntimesURL = customRuntimesStr.isEmpty ? nil : URL(fileURLWithPath: customRuntimesStr, isDirectory: true)
+        let saveMgr = SaveManager(customRuntimesRootURL: customRuntimesURL)
         let hw = HardwareProfile.current()
         let initialPolicy = DiagnosticRetentionPolicy(
             maxSessionsPerGame: settings.diagnosticLogMaxSessionsPerGame,
@@ -314,6 +325,8 @@ public final class AppState {
         let localLauncher = RuntimeLauncher()
         let snapBox = self.mcpSnapshotBox
         let updateMgr = AppUpdateManager()
+        self.saveManager = saveMgr
+        self.runtimeRegistry = RuntimeRegistry(runtimesRootURL: saveMgr.runtimesRootURL)
         self.storageManager = RuntimeStorageManager(runtimesRootURL: saveMgr.runtimesRootURL)
         self.installManager = RuntimeInstallManager(registry: RuntimeRegistry(runtimesRootURL: saveMgr.runtimesRootURL), hardware: hw)
         self.updateChecker = RuntimeUpdateChecker(hardware: hw)
@@ -359,26 +372,49 @@ public final class AppState {
             }
         )
         syncMCPReadSnapshot()
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.permissionsManager.refresh()
-                self?.translationAvailabilityRefreshTick &+= 1
+        let nc = NotificationCenter.default
+        notificationObservers.append(
+            nc.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.permissionsManager.refresh()
+                    self?.translationAvailabilityRefreshTick &+= 1
+                    await self?.refreshMissingGamePaths()
+                }
             }
-        }
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.settings.flushPersistence()
-                self?.diagnosticsStore.flushSync()
+        )
+        notificationObservers.append(
+            nc.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.settings.flushPersistence()
+                    self?.diagnosticsStore.flushAsync()
+                }
             }
-        }
+        )
+        let wsNC = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(
+            wsNC.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    await self?.refreshMissingGamePaths()
+                    await self?.refreshRuntimes()
+                }
+            }
+        )
+        workspaceObservers.append(
+            wsNC.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    await self?.refreshMissingGamePaths()
+                    await self?.refreshRuntimes()
+                }
+            }
+        )
     }
 
     public var selectedControlSession: RunningSession? {
@@ -475,6 +511,9 @@ public final class AppState {
         await refreshRuntimes(repairPermissions: true)
         localSigningManager.refreshSignatureStatus()
         refreshCheckpoints()
+        if settings.enableLocalMCPServer {
+            syncLocalMCPServerState()
+        }
         appUpdateManager.checkIfDue(settings: settings)
     }
 
@@ -601,6 +640,7 @@ public final class AppState {
     }
 
     public func reloadLibrary() async {
+        libraryLoadCorruptBackupPath = await libraryStore.currentLoadError()
         var loaded = await libraryStore.games()
         var healedAny = false
         let scanner = fingerprinter
@@ -623,8 +663,159 @@ public final class AppState {
             }
         }
         games = loaded
+        await refreshMissingGamePaths()
         if healedAny {
             onMenuBarPinsChanged?()
+        }
+    }
+
+    public func refreshMissingGamePaths() async {
+        let snapshot = games.map { ($0.id, $0.rootPath) }
+        let missing = await Task.detached(priority: .utility) { () -> Set<UUID> in
+            let fm = FileManager.default
+            var result: Set<UUID> = []
+            for (id, path) in snapshot {
+                if !fm.fileExists(atPath: path) {
+                    result.insert(id)
+                }
+            }
+            return result
+        }.value
+        if missingGamePaths != missing {
+            missingGamePaths = missing
+        }
+    }
+
+    public func rebuildRuntimeManagersForCurrentStorageRoot() {
+        let trimmed = settings.customRuntimesRootPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customURL = trimmed.isEmpty ? nil : URL(fileURLWithPath: trimmed, isDirectory: true)
+        saveManager.customRuntimesRootURL = customURL
+        let newRoot = saveManager.runtimesRootURL
+        let newRegistry = RuntimeRegistry(runtimesRootURL: newRoot)
+        runtimeRegistry = newRegistry
+        storageManager = RuntimeStorageManager(runtimesRootURL: newRoot)
+        installManager = RuntimeInstallManager(registry: newRegistry, hardware: hardwareProfile)
+        microWineManager = MicroWineManager(saveManager: saveManager, hardware: hardwareProfile)
+    }
+
+    public func relocateManagedRuntimesStorage(to newRootURL: URL, moveExisting: Bool) async {
+        let stdDest = newRootURL.standardizedFileURL
+        let stdSrc = saveManager.runtimesRootURL.standardizedFileURL
+        guard stdDest.path != stdSrc.path else { return }
+        guard !activeSessions.contains(where: { $0.isRunning && $0.backend != .wkWebView }) else {
+            bannerError = t("请先停止运行中的外置引擎游戏，再迁移运行时存储目录。", "Please stop running external-runtime games before moving managed runtimes.")
+            return
+        }
+
+        isRelocatingRuntimes = true
+        defer { isRelocatingRuntimes = false }
+
+        do {
+            let resultCount = try await Task.detached(priority: .userInitiated) { () -> Int in
+                let fm = FileManager.default
+                try fm.createDirectory(at: stdDest, withIntermediateDirectories: true)
+                guard fm.fileExists(atPath: stdSrc.path) else { return 0 }
+                let items = try fm.contentsOfDirectory(at: stdSrc, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+                var moved = 0
+                for item in items {
+                    let target = stdDest.appendingPathComponent(item.lastPathComponent)
+                    if fm.fileExists(atPath: target.path) {
+                        continue
+                    }
+                    try fm.copyItem(at: item, to: target)
+                    moved += 1
+                }
+                if moveExisting {
+                    for item in items {
+                        let target = stdDest.appendingPathComponent(item.lastPathComponent)
+                        if fm.fileExists(atPath: target.path) {
+                            try? fm.removeItem(at: item)
+                        }
+                    }
+                }
+                return moved
+            }.value
+
+            recordSettingsChange(scope: .advancedRuntime, titleZh: "迁移运行时目录", titleEn: "Relocate Runtimes Folder") {
+                settings.customRuntimesRootPath = stdDest.path
+            }
+            rebuildRuntimeManagersForCurrentStorageRoot()
+            await refreshRuntimes(forceRecalculateSizes: true)
+            showToast(t("已切换运行时目录至 \(stdDest.lastPathComponent)（同步 \(resultCount) 项）", "Switched runtimes folder to \(stdDest.lastPathComponent) (\(resultCount) synced)"))
+        } catch {
+            bannerError = error.localizedDescription
+        }
+    }
+
+    public func relocateGameFolder(for game: GameEntry) {
+        let panel = NSOpenPanel()
+        panel.title = t("重新定位「\(game.displayTitle)」游戏目录", "Relocate Folder for \"\(game.displayTitle)\"")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in
+            guard response == .OK, let url = urls.first else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.applyGameRelocation(game: game, newURL: url)
+            }
+        }
+    }
+
+    public func applyGameRelocation(game: GameEntry, newURL: URL) async {
+        let scanner = fingerprinter
+        let resolvedFolder = newURL.hasDirectoryPath ? newURL : newURL.deletingLastPathComponent()
+        let detected = await Task.detached(priority: .userInitiated) {
+            try? scanner.detect(at: newURL)
+        }.value
+
+        let oldRootURL = URL(fileURLWithPath: game.rootPath).standardizedFileURL
+        let newRootURL = resolvedFolder.standardizedFileURL
+
+        do {
+            let updated = try await libraryStore.relocateGame(
+                id: game.id,
+                newRootPath: newRootURL.path,
+                updatedEntryRelativePath: detected?.entryRelativePath,
+                updatedIconRelativePath: detected?.iconRelativePath
+            )
+            await reloadLibrary()
+            if inspectingGame?.id == updated.id {
+                inspectingGame = updated
+            }
+            showToast(t("已更新「\(updated.displayTitle)」路径（存档、时长与配置完整保留）", "Relocated \"\(updated.displayTitle)\" (saves, playtime & settings preserved)"))
+
+            // Check if sibling missing games moved together under the same new parent folder.
+            let oldParent = oldRootURL.deletingLastPathComponent().path
+            let newParent = newRootURL.deletingLastPathComponent().path
+            if oldParent != newParent {
+                let candidates = games.filter { $0.id != game.id && missingGamePaths.contains($0.id) }
+                let matchingCount = candidates.filter { g in
+                    let p = URL(fileURLWithPath: g.rootPath).standardizedFileURL.path
+                    guard p.hasPrefix(oldParent + "/") else { return false }
+                    let rel = String(p.dropFirst(oldParent.count + 1))
+                    let mapped = URL(fileURLWithPath: newParent).appendingPathComponent(rel).path
+                    return FileManager.default.fileExists(atPath: mapped)
+                }.count
+                if matchingCount > 0 {
+                    pendingBatchRelocatePrompt = (oldPrefix: oldParent, newPrefix: newParent, count: matchingCount)
+                }
+            }
+        } catch {
+            bannerError = error.localizedDescription
+        }
+    }
+
+    public func confirmPendingBatchRelocate() async {
+        guard let req = pendingBatchRelocatePrompt else { return }
+        pendingBatchRelocatePrompt = nil
+        do {
+            let count = try await libraryStore.batchRelocatePrefix(oldPrefix: req.oldPrefix, newPrefix: req.newPrefix)
+            await reloadLibrary()
+            showToast(t("已批量更新 \(count) 款同目录游戏路径 ✓", "Batch-relocated \(count) sibling game(s) ✓"))
+        } catch {
+            bannerError = error.localizedDescription
         }
     }
 
@@ -736,8 +927,11 @@ public final class AppState {
     }
 
     public func uninstallRuntime(_ backend: RuntimeBackend, moveToTrash: Bool) async {
+        let storage = storageManager
         do {
-            let result = try storageManager.uninstall(backend: backend, moveToTrash: moveToTrash)
+            let result = try await Task.detached(priority: .userInitiated) {
+                try storage.uninstall(backend: backend, moveToTrash: moveToTrash)
+            }.value
             await refreshRuntimes()
             await updateChecker.checkAll(resolvedRuntimes: resolvedRuntimes)
             let verb = result.movedToTrash ? t("已移至废纸篓：", "Moved to Trash: ") : t("已彻底卸载：", "Removed: ")
@@ -790,8 +984,11 @@ public final class AppState {
     }
 
     public func uninstallDXMT(moveToTrash: Bool = true) async {
+        let mgr = microWineManager
         do {
-            let reclaimed = try microWineManager.uninstallDXMT(moveToTrash: moveToTrash)
+            let reclaimed = try await Task.detached(priority: .userInitiated) {
+                try mgr.uninstallDXMT(moveToTrash: moveToTrash)
+            }.value
             dxmtInstallState = .idle
             await refreshRuntimes()
             showToast("Removed DXMT (reclaimed \(RuntimeStorageManager.formatBytes(reclaimed)))")
@@ -826,10 +1023,14 @@ public final class AppState {
 
     public func resetDefaultWinePrefix() async {
         let wineExe = resolvedRuntime(for: .microWine)?.executableURL
+        let mgr = microWineManager
+        let prefix = mgr.defaultPrefixURL
         do {
-            try microWineManager.resetPrefix(at: microWineManager.defaultPrefixURL, wineExecutable: wineExe)
+            try await Task.detached(priority: .userInitiated) {
+                try mgr.resetPrefix(at: prefix, wineExecutable: wineExe)
+            }.value
             await refreshRuntimes()
-            showToast("Reset Micro-Wine container prefix")
+            showToast(t("已重置 Micro-Wine 容器前缀", "Reset Micro-Wine container prefix"))
         } catch {
             bannerError = error.localizedDescription
         }
@@ -850,7 +1051,10 @@ public final class AppState {
         }
         let prefixURL = game.map { microWineManager.prefixURL(for: $0) } ?? microWineManager.defaultPrefixURL
         do {
-            try microWineManager.launchWinecfg(prefixURL: prefixURL, wineExecutable: wineExe)
+            let pid = try microWineManager.launchWinecfg(prefixURL: prefixURL, wineExecutable: wineExe)
+            if pid > 1 {
+                trackedAuxiliaryPIDs.insert(pid)
+            }
         } catch {
             bannerError = error.localizedDescription
         }
@@ -859,8 +1063,11 @@ public final class AppState {
     public func killWineServer(for game: GameEntry? = nil) {
         guard let wineExe = resolvedRuntime(for: .microWine)?.executableURL else { return }
         let prefixURL = game.map { microWineManager.prefixURL(for: $0) } ?? microWineManager.defaultPrefixURL
-        microWineManager.killWineserver(prefixURL: prefixURL, wineExecutable: wineExe)
-        showToast("Stopped wineserver for \(prefixURL.lastPathComponent)")
+        let mgr = microWineManager
+        Task.detached(priority: .userInitiated) {
+            mgr.killWineserver(prefixURL: prefixURL, wineExecutable: wineExe)
+        }
+        showToast(t("正在停止 wineserver（\(prefixURL.lastPathComponent)）", "Stopping wineserver for \(prefixURL.lastPathComponent)"))
     }
 
     // MARK: - Import Workflows (Single Game & Batch Folder Scan)
@@ -1011,6 +1218,19 @@ public final class AppState {
 
     public func launch(_ game: GameEntry) async {
         do {
+            // Check path existence FIRST before creating any save/config dir, SHM channel, or Wine inspection!
+            guard FileManager.default.fileExists(atPath: game.rootPath) else {
+                await refreshMissingGamePaths()
+                let isExternal = game.rootPath.hasPrefix("/Volumes/")
+                let msg = isExternal
+                    ? t("找不到「\(game.displayTitle)」所在的外置磁盘路径，请插入磁盘或重新定位目录。", "External volume path for \"\(game.displayTitle)\" is unavailable. Reconnect the drive or relocate the folder.")
+                    : t("找不到「\(game.displayTitle)」的游戏目录（可能已被移动或重命名）。", "Game folder for \"\(game.displayTitle)\" could not be found (it may have been moved or renamed).")
+                showToast(msg, actionTitle: t("重新定位...", "Relocate...")) { [weak self] in
+                    self?.relocateGameFolder(for: game)
+                }
+                return
+            }
+
             // Silently refresh built-in Demo RPG assets (e.g. HP / Audio / NoClip) if upgraded from an older build
             _ = DemoGameBuilder().upgradeDemoGameIfNeeded(at: game.rootURL)
 
@@ -1043,31 +1263,43 @@ public final class AppState {
                 globalStartMuted: settings.defaultStartMuted,
                 runtimeDefaults: settings.runtimeDefaults
             )
+            let wineMgr = self.microWineManager
+            let allGamesSnap = self.games
+            let rtDefaultsSnap = self.settings.runtimeDefaults
             let containerInspection: WineContainerInspection? = (game.preferredBackend == .microWine)
-                ? microWineManager.inspectContainer(
-                    for: game,
-                    allGames: games,
-                    activePrefixPaths: activeWinePrefixes,
-                    runtimeDefaults: settings.runtimeDefaults
-                )
+                ? await Task.detached(priority: .userInitiated) {
+                    wineMgr.inspectContainer(
+                        for: game,
+                        allGames: allGamesSnap,
+                        activePrefixPaths: activeWinePrefixes,
+                        runtimeDefaults: rtDefaultsSnap
+                    )
+                }.value
                 : nil
             let effectivePrefixURL = containerInspection?.resolvedPrefixURL
 
+            let localLauncher = self.launcher
+            let localSaveMgr = self.saveManager
+            let localHW = self.hardwareProfile
+            let shmPath = controlChannel?.fileURL.path
+            let runtimeExeURL = resolved.executableURL
             let plan: LaunchPlan
             do {
-                plan = try launcher.buildLaunchPlan(
-                    for: game,
-                    runtimeURL: resolved.executableURL,
-                    saveDirectoryURL: saveDir,
-                    configDirectoryURL: configDir,
-                    hardware: hardwareProfile,
-                    saveManager: saveManager,
-                    sessionID: sessionID,
-                    controlSHMPath: controlChannel?.fileURL.path,
-                    companionDylibURL: companionDylibURL,
-                    winePrefixOverrideURL: effectivePrefixURL,
-                    runtimeDefaults: settings.runtimeDefaults
-                )
+                plan = try await Task.detached(priority: .userInitiated) {
+                    try localLauncher.buildLaunchPlan(
+                        for: game,
+                        runtimeURL: runtimeExeURL,
+                        saveDirectoryURL: saveDir,
+                        configDirectoryURL: configDir,
+                        hardware: localHW,
+                        saveManager: localSaveMgr,
+                        sessionID: sessionID,
+                        controlSHMPath: shmPath,
+                        companionDylibURL: companionDylibURL,
+                        winePrefixOverrideURL: effectivePrefixURL,
+                        runtimeDefaults: rtDefaultsSnap
+                    )
+                }.value
             } catch {
                 controlChannel?.closeAndCleanup()
                 throw error
@@ -1112,8 +1344,11 @@ public final class AppState {
 
             if plan.backend == .microWine, let wineExe = resolved.executableURL {
                 let prefixURL = effectivePrefixURL ?? microWineManager.prefixURL(for: game)
-                if !microWineManager.isPrefixProvisioned(at: prefixURL) {
-                    _ = microWineManager.cloneDefaultPrefixIfPossible(to: prefixURL, activePrefixPaths: activeWinePrefixes)
+                let cloneMgr = self.microWineManager
+                if !cloneMgr.isPrefixProvisioned(at: prefixURL) {
+                    _ = await Task.detached(priority: .userInitiated) {
+                        cloneMgr.cloneDefaultPrefixIfPossible(to: prefixURL, activePrefixPaths: activeWinePrefixes)
+                    }.value
                 }
                 let alreadyBooted = microWineManager.isPrefixProvisioned(at: prefixURL)
                 let needsUpgrade = microWineManager.needsPrefixUpgrade(at: prefixURL)
@@ -1257,6 +1492,7 @@ public final class AppState {
             let session = RunningSession(id: sessionID, game: game, backend: plan.backend)
             session.controlChannel = controlChannel
             session.activeWinePrefixPath = effectivePrefixURL?.path
+            session.wineExecutableURL = resolved.executableURL
             session.dxmtSwapchainUpscalingFactor = dxmtSwapchainFactor
             session.speedMultiplier = initialSpeed
             session.volume = initialVolume
@@ -1274,17 +1510,30 @@ public final class AppState {
                 guard let self,
                       !session.wasTerminatedByUser,
                       self.sessionDiagnostics[session.id] == nil else { return }
-                if let report = LaunchDiagnosticsAnalyzer.analyze(
-                    game: game,
-                    backend: plan.backend,
-                    exitCode: nil,
-                    logs: currentLogs,
-                    wineExecutableURL: resolvedExe,
-                    sessionID: session.id
-                ) {
-                    self.sessionDiagnostics[session.id] = report
-                    if self.activeDiagnostic == nil {
-                        self.activeDiagnostic = report
+                let now = CFAbsoluteTimeGetCurrent()
+                let lastScan = self.lastLiveDiagnosticScanBySession[session.id] ?? 0
+                let hasUrgentKeyword = currentLogs.contains("dyld[") || currentLogs.contains("Library not loaded") || currentLogs.contains("err:seh")
+                guard hasUrgentKeyword || (now - lastScan) >= 2.0 else { return }
+                self.lastLiveDiagnosticScanBySession[session.id] = now
+                let sid = session.id
+                let backendCopy = plan.backend
+                Task.detached(priority: .utility) { [weak self] in
+                    guard let report = LaunchDiagnosticsAnalyzer.analyze(
+                        game: game,
+                        backend: backendCopy,
+                        exitCode: nil,
+                        logs: currentLogs,
+                        wineExecutableURL: resolvedExe,
+                        sessionID: sid
+                    ) else { return }
+                    await MainActor.run {
+                        guard let self,
+                              !session.wasTerminatedByUser,
+                              self.sessionDiagnostics[sid] == nil else { return }
+                        self.sessionDiagnostics[sid] = report
+                        if self.activeDiagnostic == nil {
+                            self.activeDiagnostic = report
+                        }
                     }
                 }
             }
@@ -1321,6 +1570,7 @@ public final class AppState {
                         if let tailer = self.dialogueTailers.removeValue(forKey: sessionID) {
                             tailer.stop()
                         }
+                        self.lastLiveDiagnosticScanBySession.removeValue(forKey: sessionID)
                         self.syncTelemetrySessions()
                         self.onSessionsChanged?()
                         self.onMenuBarPinsChanged?()
@@ -1456,6 +1706,9 @@ public final class AppState {
     }
 
     public func stopSession(_ session: RunningSession) {
+        if let tailer = dialogueTailers.removeValue(forKey: session.id) {
+            tailer.stop()
+        }
         if session.backend == .wkWebView {
             if let wc = webControllers[session.game.id] {
                 wc.window?.close()
@@ -1464,7 +1717,10 @@ public final class AppState {
                 activeSessions.removeAll { $0.id == session.id }
             }
         } else {
-            session.terminate()
+            let sharedPrefixByOther = session.backend == .microWine && session.activeWinePrefixPath != nil && activeSessions.contains {
+                $0.id != session.id && $0.isRunning && $0.backend == .microWine && $0.activeWinePrefixPath == session.activeWinePrefixPath
+            }
+            session.terminate(gracefulTimeout: 1.2, forceKillWineserver: session.backend == .microWine && !sharedPrefixByOther, synchronously: false)
         }
     }
 
@@ -1492,8 +1748,82 @@ public final class AppState {
     }
 
     public func terminateAllRunningProcesses() {
+        terminateAllRunningProcessesSynchronously()
+    }
+
+    public func terminateAllRunningProcessesSynchronously() {
+        for (_, tailer) in dialogueTailers {
+            tailer.stop()
+        }
+        dialogueTailers.removeAll()
+
+        // Flush translation cache synchronously (best-effort) before exiting.
+        translationCache.flushSync()
+
+        // Record diagnostics & playtime for running WKWebView games and close their windows.
+        for session in activeSessions where session.isRunning && session.backend == .wkWebView {
+            let elapsed = Date().timeIntervalSince(session.startedAt)
+            diagnosticsStore.finishSession(
+                sessionID: session.id,
+                exitCode: 0,
+                wasTerminatedByUser: true,
+                filteredErrors: []
+            )
+            session.markEmbeddedClosed()
+            webControllers.removeValue(forKey: session.game.id)?.window?.close()
+            let store = libraryStore
+            let gameID = session.game.id
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                try? await store.recordSessionPlayTime(id: gameID, elapsed: elapsed)
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 0.5)
+        }
+
+        // Collect all unique active Wine prefixes so each wineserver is stopped cleanly once.
+        var winePrefixesToKill: [String: URL] = [:]
         for session in activeSessions where session.isRunning && session.backend != .wkWebView {
-            session.terminate()
+            if session.backend == .microWine,
+               let prefixPath = session.activeWinePrefixPath,
+               let wineExe = session.wineExecutableURL {
+                winePrefixesToKill[prefixPath] = wineExe
+            }
+            let elapsed = Date().timeIntervalSince(session.startedAt)
+            diagnosticsStore.finishSession(
+                sessionID: session.id,
+                exitCode: nil,
+                wasTerminatedByUser: true,
+                filteredErrors: []
+            )
+            session.terminate(gracefulTimeout: 1.0, forceKillWineserver: false, synchronously: true)
+            let store = libraryStore
+            let gameID = session.game.id
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                try? await store.recordSessionPlayTime(id: gameID, elapsed: elapsed)
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 0.3)
+        }
+
+        // Stop every Wine prefix server used during this run (and force-kill if still alive).
+        for (prefixPath, wineExe) in winePrefixesToKill {
+            ProcessTreeTerminator.runWineserverKill(
+                prefixURL: URL(fileURLWithPath: prefixPath),
+                wineExecutable: wineExe,
+                force: false
+            )
+            ProcessTreeTerminator.runWineserverKill(
+                prefixURL: URL(fileURLWithPath: prefixPath),
+                wineExecutable: wineExe,
+                force: true
+            )
+        }
+
+        if !trackedAuxiliaryPIDs.isEmpty {
+            ProcessTreeTerminator.terminateAuxiliaryPIDsSync(trackedAuxiliaryPIDs)
+            trackedAuxiliaryPIDs.removeAll()
         }
     }
 
@@ -1569,8 +1899,9 @@ public final class AppState {
 
     public func clearTranslationCache() async {
         await translationCache.clear()
+        await ocrController?.clearTranslatorOnlineCaches()
         translationCacheCount = 0
-        showToast(t("已清空持久化翻译缓存", "Cleared persistent translation cache"))
+        showToast(t("已清空持久化与内存翻译缓存", "Cleared persistent & in-memory translation cache"))
     }
 
     public func toggleOCROverlay(anchorWindow: NSWindow? = nil) {
@@ -1705,8 +2036,13 @@ public final class AppState {
     }
 
     public func applyConfigurationState(_ state: AppConfigurationState) {
+        let prevRuntimesRoot = settings.customRuntimesRootPath
         settings.applySnapshot(state.settings)
         settings.flushPersistence()
+        if settings.customRuntimesRootPath != prevRuntimesRoot {
+            rebuildRuntimeManagersForCurrentStorageRoot()
+            Task { await refreshRuntimes() }
+        }
         translationSettings = state.translation
         if let restoredGames = state.gameEntrySnapshots, !restoredGames.isEmpty {
             for restored in restoredGames {
@@ -1806,6 +2142,31 @@ public final class AppState {
             if let trans = envelope.translation {
                 translationSettings = trans.applying(to: translationSettings)
             }
+            let recipes = envelope.gameRecipes
+            if let recipes, !recipes.isEmpty, !games.isEmpty {
+                var byID: [UUID: GameRecipeBackup] = [:]
+                for recipe in recipes {
+                    if let gid = recipe.gameID { byID[gid] = recipe }
+                }
+                var updatedList: [GameEntry] = []
+                for idx in games.indices {
+                    let g = games[idx]
+                    if let match = byID[g.id] ?? recipes.first(where: { $0.title == g.title && $0.engine == g.engine }) {
+                        var copy = g
+                        match.apply(to: &copy)
+                        games[idx] = copy
+                        updatedList.append(copy)
+                    }
+                }
+                if !updatedList.isEmpty {
+                    let store = libraryStore
+                    Task {
+                        for entry in updatedList {
+                            try? await store.addOrUpdate(entry)
+                        }
+                    }
+                }
+            }
             let after = currentConfigurationState()
             configUndoManager.record(
                 scope: .allSettings,
@@ -1843,7 +2204,7 @@ public final class AppState {
             zhLabel = "恢复「游玩与画质」默认设置"
             enLabel = "Reset Gameplay & Display defaults"
         case .translationOCR:
-            scope = .general
+            scope = .translationAndOCR
             zhLabel = "恢复「翻译与 OCR」默认设置"
             enLabel = "Reset Translation & OCR defaults"
         case .backupReset:
@@ -2173,8 +2534,11 @@ public final class AppState {
                     userDescription: userDescription,
                     language: self.lang
                 )
+                let diagStoreCopy = self.diagnosticsStore
                 do {
-                    try AIDiagnosticPromptBuilder.exportDiagnosticBundle(context: ctx, store: self.diagnosticsStore, to: url)
+                    _ = try await Task.detached(priority: .userInitiated) {
+                        try AIDiagnosticPromptBuilder.exportDiagnosticBundle(context: ctx, store: diagStoreCopy, to: url)
+                    }.value
                     self.showToast(self.t("已导出诊断包：\(url.lastPathComponent)", "Exported bundle: \(url.lastPathComponent)"))
                 } catch {
                     self.bannerError = error.localizedDescription
@@ -2518,14 +2882,18 @@ public final class AppState {
             guard response == .OK, let url else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let codec = self.saveArchiveCodec
+                let appVer = self.appUpdateManager.currentVersion.formatted
                 do {
-                    let manifest = try self.saveArchiveCodec.exportArchive(
-                        from: saveDir,
-                        game: game,
-                        appVersion: self.appUpdateManager.currentVersion.formatted,
-                        includeSnapshots: includeSnapshots,
-                        to: url
-                    )
+                    let manifest = try await Task.detached(priority: .userInitiated) {
+                        try codec.exportArchive(
+                            from: saveDir,
+                            game: game,
+                            appVersion: appVer,
+                            includeSnapshots: includeSnapshots,
+                            to: url
+                        )
+                    }.value
                     self.showToast(self.t(
                         "已导出归档：\(url.lastPathComponent)（\(manifest.saveFileCount) 个存档，\(manifest.snapshotCount) 个快照）",
                         "Exported \(url.lastPathComponent) (\(manifest.saveFileCount) save files, \(manifest.snapshotCount) snapshots)"
@@ -2550,8 +2918,11 @@ public final class AppState {
             guard response == .OK, let url = urls.first else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let codec = self.saveArchiveCodec
                 do {
-                    let inspection = try self.saveArchiveCodec.inspectArchive(at: url, targetGame: game)
+                    let inspection = try await Task.detached(priority: .userInitiated) {
+                        try codec.inspectArchive(at: url, targetGame: game)
+                    }.value
                     onInspected(inspection)
                 } catch {
                     self.bannerError = error.localizedDescription

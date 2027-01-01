@@ -112,6 +112,7 @@ public final class GameSchemeHandler: NSObject, WKURLSchemeHandler {
     private var activeTasks: [ObjectIdentifier: any WKURLSchemeTask] = [:]
     private let stoppedTracker = StoppedTaskTracker()
     private var syncTranslationTable: [String: String] = [:]
+    nonisolated(unsafe) private var inflightLookupKeys: Set<String> = []
 
     public init(
         gameRootURL: URL,
@@ -621,8 +622,16 @@ public final class GameSchemeHandler: NSObject, WKURLSchemeHandler {
         }
 
         if translated == nil, !trimmed.isEmpty, let dict = mtoolDictionary {
-            Task.detached(priority: .utility) {
-                _ = await dict.lookup(trimmed)
+            let shouldFetch: Bool = lock.withLock {
+                if inflightLookupKeys.contains(trimmed) { return false }
+                inflightLookupKeys.insert(trimmed)
+                return true
+            }
+            if shouldFetch {
+                Task.detached(priority: .utility) { [weak self] in
+                    _ = await dict.lookup(trimmed)
+                    self?.lock.withLock { _ = self?.inflightLookupKeys.remove(trimmed) }
+                }
             }
         }
 
@@ -727,13 +736,15 @@ public final class GameSchemeHandler: NSObject, WKURLSchemeHandler {
         if let candidate = Self.safeJoin(base: webBaseURL, relative: webRelative), fm.fileExists(atPath: candidate.path) {
             return candidate
         }
-        if let fuzzyWeb = pathCache.resolve(base: webBaseURL, relative: webRelative, fm: fm) {
+        if let fuzzyWeb = pathCache.resolve(base: webBaseURL, relative: webRelative, fm: fm),
+           Self.isWithinSandbox(url: fuzzyWeb, base: webBaseURL) {
             return fuzzyWeb
         }
         if let rootCandidate = Self.safeJoin(base: gameRootURL, relative: normalized), fm.fileExists(atPath: rootCandidate.path) {
             return rootCandidate
         }
-        if let fuzzyRoot = pathCache.resolve(base: gameRootURL, relative: normalized, fm: fm) {
+        if let fuzzyRoot = pathCache.resolve(base: gameRootURL, relative: normalized, fm: fm),
+           Self.isWithinSandbox(url: fuzzyRoot, base: gameRootURL) {
             return fuzzyRoot
         }
         if webBaseURL != gameRootURL, let candidate = Self.safeJoin(base: webBaseURL, relative: webRelative) {
@@ -742,14 +753,26 @@ public final class GameSchemeHandler: NSObject, WKURLSchemeHandler {
         return Self.safeJoin(base: gameRootURL, relative: normalized)
     }
 
+    nonisolated private static func isWithinSandbox(url: URL, base: URL) -> Bool {
+        let resolvedBase = base.standardizedFileURL.resolvingSymlinksInPath().path
+        let resolvedTarget = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return resolvedTarget == resolvedBase || resolvedTarget.hasPrefix(resolvedBase + "/")
+    }
+
     nonisolated private static func safeJoin(base: URL, relative: String) -> URL? {
-        let joined = relative.isEmpty ? base : base.appendingPathComponent(relative)
+        let resolvedBase = base.standardizedFileURL.resolvingSymlinksInPath()
+        let joined = relative.isEmpty ? resolvedBase : resolvedBase.appendingPathComponent(relative)
         let std = joined.standardizedFileURL
-        let basePath = base.standardizedFileURL.path
-        if std.path == basePath || std.path.hasPrefix(basePath + "/") {
-            return std
+        let basePath = resolvedBase.path
+        guard std.path == basePath || std.path.hasPrefix(basePath + "/") else {
+            return nil
         }
-        return nil
+        // Also verify resolved symlink target does not escape the sandbox root.
+        let resolved = std.resolvingSymlinksInPath()
+        guard resolved.path == basePath || resolved.path.hasPrefix(basePath + "/") else {
+            return nil
+        }
+        return std
     }
 
     nonisolated private static func isDirectory(_ url: URL, fm: FileManager) -> Bool {
@@ -762,9 +785,17 @@ public final class GameSchemeHandler: NSObject, WKURLSchemeHandler {
         let spec = String(header.dropFirst("bytes=".count)).split(separator: ",", maxSplits: 1).first ?? ""
         let parts = spec.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
-        let start = Int(parts[0]) ?? 0
-        let end = parts[1].isEmpty ? (totalLength - 1) : (Int(parts[1]) ?? (totalLength - 1))
-        guard start >= 0, start <= end, end < totalLength else { return nil }
+        let startStr = parts[0].trimmingCharacters(in: .whitespaces)
+        let endStr = parts[1].trimmingCharacters(in: .whitespaces)
+        if startStr.isEmpty {
+            // Suffix byte range: `bytes=-500` requests the last 500 bytes.
+            guard let suffix = Int(endStr), suffix > 0 else { return nil }
+            let start = max(0, totalLength - suffix)
+            return start..<totalLength
+        }
+        guard let start = Int(startStr), start >= 0, start < totalLength else { return nil }
+        let end = endStr.isEmpty ? (totalLength - 1) : (min(totalLength - 1, Int(endStr) ?? (totalLength - 1)))
+        guard start <= end else { return nil }
         return start..<(end + 1)
     }
 

@@ -450,6 +450,23 @@ struct SettingsView: View {
             .id("section-resident")
 
             LabeledContent {
+                HakuToggleSwitch(isOn: Binding(
+                    get: { appState.settings.confirmQuitWithRunningGames },
+                    set: { val in
+                        appState.recordSettingsChange(scope: .general, titleZh: "切换退出确认", titleEn: "Toggle Quit Confirmation") {
+                            appState.settings.confirmQuitWithRunningGames = val
+                        }
+                    }
+                ))
+            } label: {
+                SettingRowLabel(
+                    t("有运行中游戏时退出前确认", "Confirm Quit While Games Run"),
+                    hint: t("退出应用前弹出确认提示，避免误关尚未存档的游戏；确认退出后将同步结束对应游戏与 Wine 进程。", "Asks for confirmation before quitting while games are active, then cleanly stops games and Wine processes on quit.")
+                )
+            }
+            .id("section-quit-confirm")
+
+            LabeledContent {
                 Button(t("打开向导...", "Open Guide...")) {
                     appState.showingOnboarding = true
                     appState.showMainWindow()

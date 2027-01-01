@@ -51,6 +51,7 @@ public final class AppSettings {
         var diagnosticLogMaxSessionsPerGame: Int = 10
         var diagnosticLogMaxAgeDays: Int = 14
         var diagnosticLogMaxSizeMB: Int = 5
+        var customRuntimesRootPath: String = ""
 
         init() {}
 
@@ -99,6 +100,7 @@ public final class AppSettings {
             diagnosticLogMaxSessionsPerGame = try c.decodeIfPresent(Int.self, forKey: .diagnosticLogMaxSessionsPerGame) ?? 10
             diagnosticLogMaxAgeDays = try c.decodeIfPresent(Int.self, forKey: .diagnosticLogMaxAgeDays) ?? 14
             diagnosticLogMaxSizeMB = try c.decodeIfPresent(Int.self, forKey: .diagnosticLogMaxSizeMB) ?? 5
+            customRuntimesRootPath = try c.decodeIfPresent(String.self, forKey: .customRuntimesRootPath) ?? ""
         }
     }
 
@@ -278,6 +280,10 @@ public final class AppSettings {
         didSet { storedPayload.localSourceRepoPath = localSourceRepoPath; persistPayload() }
     }
 
+    public var customRuntimesRootPath: String {
+        didSet { storedPayload.customRuntimesRootPath = customRuntimesRootPath; persistPayload() }
+    }
+
     public var enableLocalMCPServer: Bool {
         didSet { storedPayload.enableLocalMCPServer = enableLocalMCPServer; persistPayload() }
     }
@@ -383,6 +389,7 @@ public final class AppSettings {
         self.diagnosticLogMaxSessionsPerGame = normalizedPayload.diagnosticLogMaxSessionsPerGame
         self.diagnosticLogMaxAgeDays = normalizedPayload.diagnosticLogMaxAgeDays
         self.diagnosticLogMaxSizeMB = normalizedPayload.diagnosticLogMaxSizeMB
+        self.customRuntimesRootPath = normalizedPayload.customRuntimesRootPath
         self.isLoading = false
     }
 
@@ -567,6 +574,7 @@ public final class AppSettings {
         isLoading = true
         let prevOnboarding = hasCompletedOnboarding
         resetGeneralToDefaults(preservingOnboarding: preservingOnboarding)
+        resetUpdatesToDefaults()
         resetAppearanceAndPopoverToDefaults()
         resetGameplayBoostToDefaults()
         resetDeveloperAndLogsToDefaults()

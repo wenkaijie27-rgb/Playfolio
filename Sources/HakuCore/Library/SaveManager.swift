@@ -2,8 +2,9 @@ import Foundation
 
 public struct SaveManager: Sendable {
     public let baseDirectoryURL: URL
+    public var customRuntimesRootURL: URL?
 
-    public init(baseDirectoryURL: URL? = nil) {
+    public init(baseDirectoryURL: URL? = nil, customRuntimesRootURL: URL? = nil) {
         if let baseDirectoryURL {
             self.baseDirectoryURL = baseDirectoryURL
         } else {
@@ -11,6 +12,7 @@ public struct SaveManager: Sendable {
                 ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
             self.baseDirectoryURL = appSupport.appendingPathComponent("HakuPlay", isDirectory: true)
         }
+        self.customRuntimesRootURL = customRuntimesRootURL
     }
 
     public var savesRootURL: URL {
@@ -26,7 +28,10 @@ public struct SaveManager: Sendable {
     }
 
     public var runtimesRootURL: URL {
-        baseDirectoryURL.appendingPathComponent("Runtimes", isDirectory: true)
+        if let customRuntimesRootURL {
+            return customRuntimesRootURL.standardizedFileURL
+        }
+        return baseDirectoryURL.appendingPathComponent("Runtimes", isDirectory: true)
     }
 
     public var winePrefixesRootURL: URL {

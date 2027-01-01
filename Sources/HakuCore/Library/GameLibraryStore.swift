@@ -10,10 +10,25 @@ public struct LibraryState: Codable, Sendable, Hashable {
     }
 }
 
+public enum GameLibraryStoreError: LocalizedError, Sendable {
+    case gameNotFound(UUID)
+    case corruptedLibraryBackedUp(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .gameNotFound(let id):
+            return "Game entry not found: \(id.uuidString)"
+        case .corruptedLibraryBackedUp(let backupPath):
+            return "library.json could not be parsed and was backed up to \(backupPath). Refusing to overwrite existing library data."
+        }
+    }
+}
+
 public actor GameLibraryStore {
     public let baseDirectoryURL: URL
     private let libraryFileURL: URL
     private var state: LibraryState
+    public private(set) var loadErrorMessage: String?
 
     public init(baseDirectoryURL: URL? = nil) {
         let root: URL
@@ -26,7 +41,17 @@ public actor GameLibraryStore {
         }
         self.baseDirectoryURL = root
         self.libraryFileURL = root.appendingPathComponent("library.json")
-        self.state = Self.loadState(from: libraryFileURL)
+        let loaded = Self.loadState(from: libraryFileURL)
+        self.state = loaded.state
+        self.loadErrorMessage = loaded.errorMessage
+    }
+
+    public func currentLoadError() -> String? {
+        loadErrorMessage
+    }
+
+    public func acknowledgeCorruptedLoadAndStartFresh() {
+        loadErrorMessage = nil
     }
 
     public func games() -> [GameEntry] {
@@ -47,6 +72,80 @@ public actor GameLibraryStore {
             state.games.append(entry)
         }
         try persist()
+    }
+
+    /// Relocates an existing game entry in place, preserving its UUID, saves, configs, Wine prefix, overrides & playtime.
+    @discardableResult
+    public func relocateGame(
+        id: UUID,
+        newRootPath: String,
+        updatedEntryRelativePath: String? = nil,
+        updatedIconRelativePath: String? = nil,
+        preserveExistingEntryIfMissing: Bool = false
+    ) throws -> GameEntry {
+        guard let index = state.games.firstIndex(where: { $0.id == id }) else {
+            throw GameLibraryStoreError.gameNotFound(id)
+        }
+        var entry = state.games[index]
+        let oldRoot = URL(fileURLWithPath: entry.rootPath).standardizedFileURL.path
+        let newRoot = URL(fileURLWithPath: newRootPath).standardizedFileURL.path
+
+        if let mtool = entry.mtoolDictionaryPath, !mtool.isEmpty {
+            let stdMTool = URL(fileURLWithPath: mtool).standardizedFileURL.path
+            if stdMTool == oldRoot {
+                entry.mtoolDictionaryPath = newRoot
+            } else if stdMTool.hasPrefix(oldRoot + "/") {
+                let rel = String(stdMTool.dropFirst(oldRoot.count + 1))
+                entry.mtoolDictionaryPath = URL(fileURLWithPath: newRoot).appendingPathComponent(rel).path
+            }
+        }
+
+        entry.rootPath = newRoot
+        if let updatedEntryRelativePath {
+            entry.entryRelativePath = updatedEntryRelativePath
+        } else if !preserveExistingEntryIfMissing {
+            if let existingEntry = entry.entryRelativePath,
+               !FileManager.default.fileExists(atPath: URL(fileURLWithPath: newRoot).appendingPathComponent(existingEntry).path) {
+                entry.entryRelativePath = nil
+            }
+        }
+        if let updatedIconRelativePath {
+            entry.iconRelativePath = updatedIconRelativePath
+        }
+        state.games[index] = entry
+        try persist()
+        return entry
+    }
+
+    /// Batch-relocates every game whose `rootPath` starts with `oldPrefix` and whose mapped folder exists under `newPrefix`.
+    @discardableResult
+    public func batchRelocatePrefix(oldPrefix: String, newPrefix: String, fm: FileManager = .default) throws -> Int {
+        let stdOld = URL(fileURLWithPath: oldPrefix).standardizedFileURL.path
+        let stdNew = URL(fileURLWithPath: newPrefix).standardizedFileURL.path
+        guard !stdOld.isEmpty, !stdNew.isEmpty, stdOld != stdNew else { return 0 }
+
+        var relocatedCount = 0
+        for idx in state.games.indices {
+            let currentRoot = URL(fileURLWithPath: state.games[idx].rootPath).standardizedFileURL.path
+            guard currentRoot.hasPrefix(stdOld + "/") else { continue }
+            let suffix = String(currentRoot.dropFirst(stdOld.count + 1))
+            let candidate = URL(fileURLWithPath: stdNew).appendingPathComponent(suffix).standardizedFileURL.path
+            guard fm.fileExists(atPath: candidate) else { continue }
+
+            if let mtool = state.games[idx].mtoolDictionaryPath, !mtool.isEmpty {
+                let stdMTool = URL(fileURLWithPath: mtool).standardizedFileURL.path
+                if stdMTool.hasPrefix(currentRoot + "/") {
+                    let rel = String(stdMTool.dropFirst(currentRoot.count + 1))
+                    state.games[idx].mtoolDictionaryPath = URL(fileURLWithPath: candidate).appendingPathComponent(rel).path
+                }
+            }
+            state.games[idx].rootPath = candidate
+            relocatedCount += 1
+        }
+        if relocatedCount > 0 {
+            try persist()
+        }
+        return relocatedCount
     }
 
     public func remove(id: UUID) throws {
@@ -81,6 +180,9 @@ public actor GameLibraryStore {
     }
 
     private func persist() throws {
+        if let loadErrorMessage {
+            throw GameLibraryStoreError.corruptedLibraryBackedUp(loadErrorMessage)
+        }
         try FileManager.default.createDirectory(at: baseDirectoryURL, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -89,13 +191,22 @@ public actor GameLibraryStore {
         try data.write(to: libraryFileURL, options: .atomic)
     }
 
-    private static func loadState(from url: URL) -> LibraryState {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url) else {
-            return LibraryState()
+    private static func loadState(from url: URL) -> (state: LibraryState, errorMessage: String?) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else {
+            return (LibraryState(), nil)
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode(LibraryState.self, from: data)) ?? LibraryState()
+        do {
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let decoded = try decoder.decode(LibraryState.self, from: data)
+            return (decoded, nil)
+        } catch {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let backupURL = url.deletingLastPathComponent().appendingPathComponent("library.json.corrupt-\(stamp)")
+            try? fm.copyItem(at: url, to: backupURL)
+            return (LibraryState(), backupURL.path)
+        }
     }
 }

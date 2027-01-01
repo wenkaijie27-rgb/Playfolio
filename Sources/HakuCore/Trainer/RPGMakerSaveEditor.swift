@@ -336,7 +336,7 @@ public struct RPGMakerSaveEditor: Sendable {
             if let swDict = jsonObject["switches"] as? [String: Any],
                let rawSw = swDict["_data"] as? [Any] {
                 let maxId = max(rawSw.count - 1, db.switches.keys.max() ?? 0, 50)
-                let capped = min(maxId, 2000)
+                let capped = min(maxId, 10000)
                 for id in 1...capped {
                     let val: Bool = (id < rawSw.count) ? ((rawSw[id] as? Bool) ?? false) : false
                     let name = db.switches[id] ?? ""
@@ -350,7 +350,7 @@ public struct RPGMakerSaveEditor: Sendable {
             if let vDict = jsonObject["variables"] as? [String: Any],
                let rawVars = vDict["_data"] as? [Any] {
                 let maxId = max(rawVars.count - 1, db.variables.keys.max() ?? 0, 50)
-                let capped = min(maxId, 2000)
+                let capped = min(maxId, 10000)
                 for id in 1...capped {
                     let val: Int64 = (id < rawVars.count) ? ((rawVars[id] as? NSNumber)?.int64Value ?? 0) : 0
                     let name = db.variables[id] ?? ""
@@ -402,7 +402,7 @@ public struct RPGMakerSaveEditor: Sendable {
             if let swLoc = locator.switches {
                 let swDoc = docs[swLoc.docIndex]
                 if case .array(let items) = swDoc.node(at: swLoc.dataArrayPath) {
-                    let maxId = min(max(items.count - 1, db.switches.keys.max() ?? 0, 50), 2000)
+                    let maxId = min(max(items.count - 1, db.switches.keys.max() ?? 0, 50), 10000)
                     for id in 1...maxId {
                         let val: Bool = {
                             guard id < items.count, case .bool(let b) = items[id] else { return false }
@@ -420,7 +420,7 @@ public struct RPGMakerSaveEditor: Sendable {
             if let varLoc = locator.variables {
                 let vDoc = docs[varLoc.docIndex]
                 if case .array(let items) = vDoc.node(at: varLoc.dataArrayPath) {
-                    let maxId = min(max(items.count - 1, db.variables.keys.max() ?? 0, 50), 2000)
+                    let maxId = min(max(items.count - 1, db.variables.keys.max() ?? 0, 50), 10000)
                     for id in 1...maxId {
                         let val: Int64 = (id < items.count) ? (fixnumValue(items[id]) ?? 0) : 0
                         let name = db.variables[id] ?? ""
@@ -580,10 +580,17 @@ public struct RPGMakerSaveEditor: Sendable {
 
         try encodedData.write(to: stdURL, options: .atomic)
 
-        // Step 3: Post-write integrity verification.
+        // Step 3: Post-write integrity verification with automatic rollback on failure.
         do {
             _ = try inspectSave(at: stdURL, game: game)
         } catch {
+            // Roll back original save file from backup so it is never left corrupted on disk.
+            let fm = FileManager.default
+            if fm.fileExists(atPath: backupURL.path) {
+                if let backupData = try? Data(contentsOf: backupURL) {
+                    try? backupData.write(to: stdURL, options: .atomic)
+                }
+            }
             throw RPGMakerSaveEditorError.verificationFailed(error.localizedDescription)
         }
 

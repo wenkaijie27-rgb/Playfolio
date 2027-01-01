@@ -15,6 +15,7 @@ private final class GameInspectorModel: ObservableObject {
     @Published var pendingArchiveImport: SaveArchiveInspection? = nil
     @Published var archiveImportMode: SaveArchiveImportMode = .replaceCurrentSaves
     @Published var easyRPGFPSLimitText: String
+    @Published var containerInspection: WineContainerInspection?
 
     init(game: GameEntry) {
         var copy = game
@@ -176,17 +177,24 @@ struct GameInspectorSheet: View {
                             .foregroundStyle(.secondary)
                     }
                     LabeledContent(t("游戏目录", "Path")) {
-                        HStack {
+                        HStack(spacing: 6) {
+                            let pathMissing = appState.missingGamePaths.contains(model.draft.id)
                             Text(model.draft.rootPath)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(pathMissing ? Color.orange : Color.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                            Button(t("更改路径...", "Relocate...")) {
+                                appState.relocateGameFolder(for: model.draft)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                             Button(t("在 Finder 显示", "Reveal")) {
                                 NSWorkspace.shared.activateFileViewerSelecting([model.draft.rootURL])
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .disabled(pathMissing)
                         }
                     }
                 }
@@ -669,72 +677,91 @@ struct GameInspectorSheet: View {
 
     @ViewBuilder
     private var microWineSection: some View {
-        let activePrefixes = Set(
-            appState.activeSessions
-                .filter { $0.isRunning && $0.backend == .microWine }
-                .compactMap(\.activeWinePrefixPath)
-        )
-        let inspection = appState.microWineManager.inspectContainer(
-            for: model.draft,
-            allGames: appState.games,
-            activePrefixPaths: activePrefixes,
-            runtimeDefaults: appState.settings.runtimeDefaults
-        )
+        let inspectionKey = "\(model.draft.id.uuidString)|\(model.draft.wineConfig?.prefixMode.rawValue ?? "nil")|\(model.draft.wineConfig?.dllOverrides ?? "")|\(model.draft.rootPath)"
 
         Section(t("Micro-Wine 兼容层与容器防污染 (Tier 3)", "Micro-Wine Compatibility & Anti-Pollution (Tier 3)")) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(t("当前容器归属", "Assigned Container"))
-                        .font(.callout.weight(.medium))
-                    Spacer()
-                    sourcePill(inspection.resolvedPrefixURL.lastPathComponent, tint: inspection.resolvedPrefixURL == appState.microWineManager.defaultPrefixURL ? .secondary : .green)
-                }
-                Text(inspection.bindingReason.localizedDescription(appState.lang))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                if !inspection.sameExeNameConflicts.isEmpty {
-                    let names = inspection.sameExeNameConflicts.prefix(3).joined(separator: "、")
-                    let exeLabel = inspection.resolvedExeBasename ?? "Game.exe"
-                    HStack(alignment: .top, spacing: 8) {
-                        Label(
-                            t("与「\(names)」同为 \(exeLabel)，建议独立容器隔离注册表与存档",
-                              "Shares \(exeLabel) with \"\(names)\"; use an isolated prefix to prevent AppDefaults collisions"),
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                if let inspection = model.containerInspection {
+                    HStack {
+                        Text(t("当前容器归属", "Assigned Container"))
+                            .font(.callout.weight(.medium))
                         Spacer()
-                        if (model.draft.wineConfig?.prefixMode ?? appState.settings.runtimeDefaults.winePrefixMode) == .shared {
-                            Button(t("改用独立容器", "Isolate")) {
-                                var cfg = model.draft.wineConfig ?? defaultWineConfigFromGlobals
-                                cfg.prefixMode = .isolated
-                                model.draft.wineConfig = cfg
+                        sourcePill(inspection.resolvedPrefixURL.lastPathComponent, tint: inspection.resolvedPrefixURL == appState.microWineManager.defaultPrefixURL ? .secondary : .green)
+                    }
+                    Text(inspection.bindingReason.localizedDescription(appState.lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !inspection.sameExeNameConflicts.isEmpty {
+                        let names = inspection.sameExeNameConflicts.prefix(3).joined(separator: "、")
+                        let exeLabel = inspection.resolvedExeBasename ?? "Game.exe"
+                        HStack(alignment: .top, spacing: 8) {
+                            Label(
+                                t("与「\(names)」同为 \(exeLabel)，建议独立容器隔离注册表与存档",
+                                  "Shares \(exeLabel) with \"\(names)\"; use an isolated prefix to prevent AppDefaults collisions"),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            Spacer()
+                            if (model.draft.wineConfig?.prefixMode ?? appState.settings.runtimeDefaults.winePrefixMode) == .shared {
+                                Button(t("改用独立容器", "Isolate")) {
+                                    var cfg = model.draft.wineConfig ?? defaultWineConfigFromGlobals
+                                    cfg.prefixMode = .isolated
+                                    model.draft.wineConfig = cfg
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
                         }
                     }
-                }
 
-                if inspection.hasDualPrefixSaveBranch {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label(
-                            t("发现双容器存档分支（只读检查，绝不自动覆盖或合并）：", "Detected saves in both shared & isolated prefixes (read-only):"),
-                            systemImage: "externaldrive.badge.exclamationmark"
-                        )
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        Text("• default: \(inspection.sharedCandidate.saveFileCount) files (\(ByteCountFormatter.string(fromByteCount: inspection.sharedCandidate.totalSaveBytes, countStyle: .file)))")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                        Text("• \(inspection.isolatedCandidate.prefixURL.lastPathComponent): \(inspection.isolatedCandidate.saveFileCount) files (\(ByteCountFormatter.string(fromByteCount: inspection.isolatedCandidate.totalSaveBytes, countStyle: .file)))")
-                            .font(.caption2.monospaced())
+                    if inspection.hasDualPrefixSaveBranch {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(
+                                t("发现双容器存档分支（只读检查，绝不自动覆盖或合并）：", "Detected saves in both shared & isolated prefixes (read-only):"),
+                                systemImage: "externaldrive.badge.exclamationmark"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            Text("• default: \(inspection.sharedCandidate.saveFileCount) files (\(ByteCountFormatter.string(fromByteCount: inspection.sharedCandidate.totalSaveBytes, countStyle: .file)))")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                            Text("• \(inspection.isolatedCandidate.prefixURL.lastPathComponent): \(inspection.isolatedCandidate.saveFileCount) files (\(ByteCountFormatter.string(fromByteCount: inspection.isolatedCandidate.totalSaveBytes, countStyle: .file)))")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(8)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(t("正在检测容器归属...", "Inspecting container assignment..."))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(8)
-                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
+            }
+            .task(id: inspectionKey) {
+                let activePrefixes = Set(
+                    appState.activeSessions
+                        .filter { $0.isRunning && $0.backend == .microWine }
+                        .compactMap(\.activeWinePrefixPath)
+                )
+                let mgr = appState.microWineManager
+                let draft = model.draft
+                let games = appState.games
+                let defaults = appState.settings.runtimeDefaults
+                let result = await Task.detached(priority: .utility) {
+                    mgr.inspectContainer(
+                        for: draft,
+                        allGames: games,
+                        activePrefixPaths: activePrefixes,
+                        runtimeDefaults: defaults
+                    )
+                }.value
+                model.containerInspection = result
             }
 
             Picker(t("图形后端", "Graphics Backend"), selection: wineConfigBinding.graphicsBackend) {
@@ -761,7 +788,7 @@ struct GameInspectorSheet: View {
                         Text(mode.localizedTitle(appState.lang)).tag(mode)
                     }
                 }
-                if inspection.isDirectInputDisabled {
+                if model.containerInspection?.isDirectInputDisabled == true {
                     Text(t("当前游戏已禁用 dinput/dinput8（KiriKiri2 默认优化），指针回中选项暂不生效。", "DirectInput (dinput/dinput8) is disabled for this game, so MouseWarpOverride has no effect."))
                         .font(.caption2)
                         .foregroundStyle(.orange)

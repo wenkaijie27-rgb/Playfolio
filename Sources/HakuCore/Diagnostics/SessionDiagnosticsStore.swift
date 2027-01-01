@@ -220,12 +220,19 @@ public struct StoredDiagnosticSession: Identifiable, Sendable, Equatable {
     public let manifest: SessionDiagnosticManifest
     public let runtimeLogURL: URL
     public let errorsURL: URL
+    private let cachedLogFileSizeBytes: Int64?
 
-    public init(directoryURL: URL, manifest: SessionDiagnosticManifest) {
+    public init(directoryURL: URL, manifest: SessionDiagnosticManifest, logFileSizeBytes: Int64? = nil) {
         self.directoryURL = directoryURL
         self.manifest = manifest
         self.runtimeLogURL = directoryURL.appendingPathComponent(manifest.runtimeLogFileName)
         self.errorsURL = directoryURL.appendingPathComponent(manifest.errorsFileName)
+        if let logFileSizeBytes {
+            self.cachedLogFileSizeBytes = logFileSizeBytes
+        } else {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: runtimeLogURL.path)
+            self.cachedLogFileSizeBytes = (attrs?[.size] as? NSNumber)?.int64Value
+        }
     }
 
     public var outcome: DiagnosticSessionOutcome {
@@ -252,11 +259,7 @@ public struct StoredDiagnosticSession: Identifiable, Sendable, Equatable {
     }
 
     public var logFileSizeBytes: Int64 {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: runtimeLogURL.path)
-        if let num = attrs?[.size] as? NSNumber {
-            return num.int64Value
-        }
-        return 0
+        cachedLogFileSizeBytes ?? 0
     }
 
     public func formattedLocalTimestamp(_ lang: AppLanguage, now: Date = Date(), calendar: Calendar = .current) -> String {
@@ -349,6 +352,7 @@ public final class SessionDiagnosticsStore: @unchecked Sendable {
     private var policy: DiagnosticRetentionPolicy
     private var activeDirectories: [UUID: URL] = [:]
     private var activeManifests: [UUID: SessionDiagnosticManifest] = [:]
+    private var activeLogByteCounts: [UUID: Int] = [:]
 
     public init(
         rootURL: URL = SaveManager().diagnosticsRootURL,
@@ -477,13 +481,17 @@ public final class SessionDiagnosticsStore: @unchecked Sendable {
         guard let (dir, fileName, maxBytes) = info else { return }
         let redacted = SensitiveDataRedactor.redact(chunk)
         let logURL = dir.appendingPathComponent(fileName)
+        // Hysteresis high-watermark prevents reading & rewriting the entire 5 MB log on every 100ms chunk.
+        let highWatermark = maxBytes + max(256_000, maxBytes / 5)
 
         ioQueue.async {
             guard let data = redacted.data(using: .utf8), !data.isEmpty else { return }
             let fm = FileManager.default
             if !fm.fileExists(atPath: logURL.path) {
                 try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                try? Self.cappedData(data, maxBytes: maxBytes).write(to: logURL, options: .atomic)
+                let initial = Self.cappedData(data, maxBytes: maxBytes)
+                try? initial.write(to: logURL, options: .atomic)
+                self.lock.withLock { self.activeLogByteCounts[sessionID] = initial.count }
                 return
             }
             if let handle = try? FileHandle(forWritingTo: logURL) {
@@ -495,7 +503,17 @@ public final class SessionDiagnosticsStore: @unchecked Sendable {
                     try? handle.close()
                 }
             }
-            Self.enforceLogFileCap(at: logURL, maxBytes: maxBytes)
+            let updatedSize = self.lock.withLock { () -> Int in
+                let next = (self.activeLogByteCounts[sessionID] ?? 0) + data.count
+                self.activeLogByteCounts[sessionID] = next
+                return next
+            }
+            if updatedSize > highWatermark {
+                let finalSize = Self.enforceLogFileCap(at: logURL, maxBytes: maxBytes)
+                self.lock.withLock {
+                    self.activeLogByteCounts[sessionID] = finalSize
+                }
+            }
         }
     }
 
@@ -513,6 +531,7 @@ public final class SessionDiagnosticsStore: @unchecked Sendable {
             manifest.wasTerminatedByUser = wasTerminatedByUser
             activeDirectories.removeValue(forKey: sessionID)
             activeManifests.removeValue(forKey: sessionID)
+            activeLogByteCounts.removeValue(forKey: sessionID)
             return (dir, manifest, policy)
         }
         guard let (dir, manifest, snapshotPolicy) = state else { return }
@@ -699,6 +718,10 @@ public final class SessionDiagnosticsStore: @unchecked Sendable {
 
     public func flushSync() {
         ioQueue.sync {}
+    }
+
+    public func flushAsync() {
+        ioQueue.async {}
     }
 
     // MARK: - Helpers
@@ -931,16 +954,20 @@ public final class SessionDiagnosticsStore: @unchecked Sendable {
         }
     }
 
-    private nonisolated static func enforceLogFileCap(at url: URL, maxBytes: Int) {
-        guard maxBytes >= 1024 else { return }
+    @discardableResult
+    private nonisolated static func enforceLogFileCap(at url: URL, maxBytes: Int) -> Int {
+        guard maxBytes >= 1024 else { return 0 }
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.intValue,
-              size > maxBytes,
+              let size = (attrs[.size] as? NSNumber)?.intValue else {
+            return 0
+        }
+        guard size > maxBytes,
               let data = try? Data(contentsOf: url) else {
-            return
+            return size
         }
         let capped = cappedData(data, maxBytes: maxBytes)
         try? capped.write(to: url, options: .atomic)
+        return capped.count
     }
 
     private nonisolated static func cappedData(_ data: Data, maxBytes: Int) -> Data {

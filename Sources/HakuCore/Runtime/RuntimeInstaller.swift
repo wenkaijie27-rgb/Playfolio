@@ -796,22 +796,20 @@ public final class RuntimeInstallManager {
 
     @discardableResult
     nonisolated private static func runTool(_ executable: String, args: [String], env: [String: String]? = nil) throws -> String {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = args
+        var mergedEnv: [String: String]?
         if let env {
             var merged = ProcessInfo.processInfo.environment
             for (k, v) in env { merged[k] = v }
-            proc.environment = merged
+            mergedEnv = merged
         }
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        try proc.run()
-        proc.waitUntilExit()
-        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        if proc.terminationStatus != 0 {
-            throw RuntimeInstallError.extractionFailed("\(executable) exited \(proc.terminationStatus): \(out)")
+        let result = try ProcessRunner.runSync(
+            executablePath: executable,
+            arguments: args,
+            environment: mergedEnv
+        )
+        let out = result.combinedOutput
+        if result.exitCode != 0 {
+            throw RuntimeInstallError.extractionFailed("\(executable) exited \(result.exitCode): \(out)")
         }
         return out
     }

@@ -326,6 +326,7 @@ public struct RuntimeLauncher: Sendable {
             environment: env,
             usesEmbeddedWebRuntime: rawPlan.usesEmbeddedWebRuntime,
             generatedConfigURL: rawPlan.generatedConfigURL,
+            liveDialogueLogURL: rawPlan.liveDialogueLogURL,
             notes: notes
         )
     }
@@ -762,6 +763,7 @@ public final class RunningSession: Identifiable {
 
     public var controlChannel: SessionControlChannel?
     public var activeWinePrefixPath: String?
+    public var wineExecutableURL: URL?
     public var dxmtSwapchainUpscalingFactor: Double? = nil
     public var isDXMTSwapchainUpscalingActive: Bool { (dxmtSwapchainUpscalingFactor ?? 0) > 1.0 }
     public var speedMultiplier: Double = 1.0
@@ -826,7 +828,10 @@ public final class RunningSession: Identifiable {
         let buffer = self.pipeBuffer
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             let chunk = String(decoding: data, as: UTF8.self)
             if buffer.append(chunk) {
                 Task { @MainActor [weak self] in
@@ -876,13 +881,57 @@ public final class RunningSession: Identifiable {
     }
 
     public func terminate() {
+        terminate(gracefulTimeout: 1.2, forceKillWineserver: backend == .microWine, synchronously: false)
+    }
+
+    public func terminate(
+        gracefulTimeout: TimeInterval = 1.2,
+        forceKillWineserver: Bool,
+        synchronously: Bool = false
+    ) {
         wasTerminatedByUser = true
-        if let childPID = controlChannel?.readTelemetry().gamePID,
-           childPID > 0,
-           childPID != process?.processIdentifier {
-            Darwin.kill(childPID, SIGTERM)
+        let rootPID = process?.processIdentifier
+        let shmChildPID = controlChannel?.readTelemetry().gamePID
+        let targetSessionID = id
+        let isWine = (backend == .microWine)
+        let prefixPath = activeWinePrefixPath
+        let wineExe = wineExecutableURL
+
+        var seedPIDs: Set<pid_t> = []
+        if let rootPID, rootPID > 1 { seedPIDs.insert(rootPID) }
+        if let shmChildPID, shmChildPID > 1 { seedPIDs.insert(shmChildPID) }
+
+        if synchronously {
+            ProcessTreeTerminator.terminateTreeSync(
+                sessionID: targetSessionID,
+                seedPIDs: seedPIDs,
+                isWine: isWine,
+                winePrefixPath: forceKillWineserver ? prefixPath : nil,
+                wineExecutableURL: forceKillWineserver ? wineExe : nil,
+                gracefulTimeout: gracefulTimeout
+            )
+            outputPipe?.fileHandleForReading.readabilityHandler = nil
+            controlChannel?.closeAndCleanup()
+            controlChannel = nil
+            isRunning = false
+            return
         }
+
         process?.terminate()
+        let procRef = process
+        Task.detached(priority: .userInitiated) {
+            ProcessTreeTerminator.terminateTreeSync(
+                sessionID: targetSessionID,
+                seedPIDs: seedPIDs,
+                isWine: isWine,
+                winePrefixPath: forceKillWineserver ? prefixPath : nil,
+                wineExecutableURL: forceKillWineserver ? wineExe : nil,
+                gracefulTimeout: gracefulTimeout
+            )
+            if let procRef, procRef.isRunning {
+                Darwin.kill(procRef.processIdentifier, SIGKILL)
+            }
+        }
     }
 
     public func appendLog(_ text: String) {

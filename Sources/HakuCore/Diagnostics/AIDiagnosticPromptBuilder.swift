@@ -797,19 +797,15 @@ public enum AIDiagnosticPromptBuilder {
         }
         try fm.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-c", "-k", "--sequesterRsrc", staging.path, destinationURL.path]
-        let errPipe = Pipe()
-        ditto.standardError = errPipe
-        try ditto.run()
-        ditto.waitUntilExit()
-        if ditto.terminationStatus != 0 {
-            let msg = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let result = try ProcessRunner.runSync(
+            executablePath: "/usr/bin/ditto",
+            arguments: ["-c", "-k", "--sequesterRsrc", staging.path, destinationURL.path]
+        )
+        if result.exitCode != 0 {
             throw NSError(
                 domain: "AIDiagnosticPromptBuilder",
-                code: Int(ditto.terminationStatus),
-                userInfo: [NSLocalizedDescriptionKey: "Failed to create diagnostic zip: \(msg)"]
+                code: Int(result.exitCode),
+                userInfo: [NSLocalizedDescriptionKey: "Failed to create diagnostic zip: \(result.stderr)"]
             )
         }
         return destinationURL

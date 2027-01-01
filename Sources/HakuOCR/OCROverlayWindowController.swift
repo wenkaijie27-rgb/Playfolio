@@ -6,7 +6,7 @@ import SwiftUI
 
 public enum OCROverlayAppleTaskMode: Sendable {
     case prepareOnly
-    case translate(String, startTime: CFAbsoluteTime)
+    case translate(String, startTime: CFAbsoluteTime, generation: UInt64, protectedText: String, replacements: [(token: String, target: String)], glossaryFingerprint: String, source: TranslationLanguageCode, target: TranslationLanguageCode)
 }
 
 @MainActor
@@ -247,8 +247,20 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
     private var watchTask: Task<Void, Never>?
     private var dockFollowTask: Task<Void, Never>?
     private var clickThroughMonitor: Any?
+    private var clickThroughLocalMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var parentWindowObservers: [NSObjectProtocol] = []
+
+    isolated deinit {
+        if let m = clickThroughMonitor { NSEvent.removeMonitor(m) }
+        if let m = clickThroughLocalMonitor { NSEvent.removeMonitor(m) }
+        let wsNC = NSWorkspace.shared.notificationCenter
+        for token in workspaceObservers { wsNC.removeObserver(token) }
+        let nc = NotificationCenter.default
+        for token in parentWindowObservers { nc.removeObserver(token) }
+        watchTask?.cancel()
+        dockFollowTask?.cancel()
+    }
 
     private var isSessionOpen = false
     private var boundOwnerPID: pid_t?
@@ -298,6 +310,10 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
 
         super.init(window: panel)
         panel.delegate = self
+
+        speechService.onSpeakingStateChanged = { [weak self] speaking in
+            self?.state.isSpeaking = speaking
+        }
 
         state.language = language
         state.engine = translationSettings.engine
@@ -396,17 +412,56 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
             },
             onAppleTranslationCompleted: { [weak self] translatedText, elapsedMs in
                 guard let self else { return }
+                let capturedMode = self.state.appleTaskMode
                 self.state.isTranslating = false
                 self.state.translationError = ""
                 self.state.translationHint = ""
-                self.state.translatedText = translatedText
                 self.state.needsApplePackPrompt = false
                 self.state.appleTaskMode = nil
                 self.state.appleTaskConfiguration = nil
+
+                var finalOutput = translatedText
+                var origText = self.state.recognizedText
+                if case .translate(let original, _, let gen, _, let replacements, let fp, let src, let dst) = capturedMode {
+                    guard gen == self.activeScanGeneration else { return }
+                    origText = original
+                    finalOutput = GlossaryProtection.restore(in: translatedText, replacements: replacements)
+                    if self.translationSettings.enablePersistentCache, let cache = self.persistentCache {
+                        let key = PersistentTranslationCache.makeKey(
+                            engine: .appleNative,
+                            source: src,
+                            target: dst,
+                            glossaryFingerprint: fp,
+                            text: original
+                        )
+                        Task { await cache.store(key: key, value: finalOutput) }
+                    }
+                    if let secEngine = self.translationSettings.secondaryComparisonEngine,
+                       secEngine != .appleNative {
+                        Task { @MainActor [weak self] in
+                            guard let self, gen == self.activeScanGeneration else { return }
+                            let glossary = await self.glossaryStore?.mergedActiveEntries(for: self.state.activeGameID) ?? []
+                            if let secRes = try? await self.translator.translate(
+                                original,
+                                sourceOverride: src,
+                                context: nil,
+                                glossaryEntries: glossary,
+                                bypassCooldown: false
+                            ), let secText = secRes.secondaryText, !secText.isEmpty {
+                                self.state.secondaryTranslatedText = secText
+                                self.state.secondaryEngineBadge = secEngine.localizedShortBadge(self.state.language)
+                            }
+                        }
+                    }
+                }
+                self.state.translatedText = finalOutput
                 let badge = OnlineTranslationEngine.appleNative.localizedShortBadge(self.state.language)
                 self.state.lastTranslationBadge = "\(badge) · \(elapsedMs) ms"
                 self.state.statusText = L10n.t("已完成翻译", "Translated", self.state.language)
-                self.recordHistoryAndContext(original: self.state.recognizedText, translated: translatedText, secondary: nil, badge: badge, secondaryBadge: nil)
+                self.recordHistoryAndContext(original: origText, translated: finalOutput, secondary: nil, badge: badge, secondaryBadge: nil)
+                if self.state.enableSystemTTS && !self.state.ttsSpeakOriginal {
+                    self.speechService.speak(finalOutput, language: self.state.targetLanguage, rate: self.translationSettings.ttsSpeechRate)
+                }
             },
             onAppleTranslationFailed: { [weak self] errMsg in
                 guard let self else { return }
@@ -551,6 +606,10 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         )
     }
 
+    public func clearTranslatorOnlineCaches() async {
+        await translator.clearOnlineCaches()
+    }
+
     public func updateTranslationSettings(_ newSettings: TranslationSettings) {
         self.translationSettings = newSettings
         state.engine = newSettings.engine
@@ -670,16 +729,26 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
             NSEvent.removeMonitor(existing)
             clickThroughMonitor = nil
         }
+        if let existingLocal = clickThroughLocalMonitor {
+            NSEvent.removeMonitor(existingLocal)
+            clickThroughLocalMonitor = nil
+        }
         if enabled && isSessionOpen {
-            clickThroughMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.state.clickThroughEnabled, let panel = self.window else { return }
-                    let mouse = NSEvent.mouseLocation
-                    let f = panel.frame
-                    // Top 44pt bar stays interactive so user can always toggle click-through back off.
-                    let headerRect = CGRect(x: f.minX, y: f.maxY - 44, width: f.width, height: 44)
-                    panel.ignoresMouseEvents = !headerRect.contains(mouse)
-                }
+            let updateHitTesting: @MainActor () -> Void = { [weak self] in
+                guard let self, self.state.clickThroughEnabled, let panel = self.window else { return }
+                let mouse = NSEvent.mouseLocation
+                let f = panel.frame
+                // Top 44pt bar stays interactive so user can always toggle click-through back off.
+                let headerRect = CGRect(x: f.minX, y: f.maxY - 44, width: f.width, height: 44)
+                panel.ignoresMouseEvents = !headerRect.contains(mouse)
+            }
+            clickThroughMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
+                Task { @MainActor in updateHitTesting() }
+            }
+            // Local monitor ensures click-through can be turned off even while Playfolio itself is active!
+            clickThroughLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+                Task { @MainActor in updateHitTesting() }
+                return event
             }
             state.statusText = L10n.t("已开启鼠标穿透（鼠标移至顶部工具栏即可操作）", "Click-through active (hover top bar to interact)", state.language)
         } else {
@@ -1241,9 +1310,15 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
         }
         guard let windowID = state.selectedWindowID else { return }
 
-        state.isScanning = true
-        defer { state.isScanning = false }
         let generation = activeScanGeneration
+        if force {
+            state.isScanning = true
+        }
+        defer {
+            if force {
+                state.isScanning = false
+            }
+        }
 
         let effectiveRegion: WindowCaptureRegion = {
             if case .fullWindow = state.captureRegion,
@@ -1392,23 +1467,32 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
             return
         }
 
+        let generation = activeScanGeneration
         state.isTranslating = true
         state.statusText = L10n.t("正在翻译...", "Translating...", state.language)
+        let activeGlossary: [GameGlossaryEntry]
+        if let glossaryStore {
+            activeGlossary = await glossaryStore.mergedActiveEntries(for: state.activeGameID)
+        } else {
+            activeGlossary = []
+        }
+        guard generation == activeScanGeneration else { return }
+        let concreteSrc = resolvedConcreteSource(for: text)
+        let glossaryFP = GlossaryProtection.fingerprint(for: activeGlossary)
+        let protected = GlossaryProtection.protect(text: text, entries: activeGlossary)
+
         do {
-            let activeGlossary: [GameGlossaryEntry]
-            if let glossaryStore {
-                activeGlossary = await glossaryStore.mergedActiveEntries(for: state.activeGameID)
-            } else {
-                activeGlossary = []
-            }
-            let rollingContext = await contextBuffer.formattedContext(maxTurns: translationSettings.llmContextWindowSize)
+            let rollingContext: String? = (translationSettings.llmContextWindowSize > 0)
+                ? await contextBuffer.formattedContext(maxTurns: translationSettings.llmContextWindowSize)
+                : nil
             let output = try await translator.translate(
                 text,
                 sourceOverride: state.preset.translationSourceLanguage,
-                context: rollingContext ?? "Visual novel / RPG dialogue",
+                context: rollingContext,
                 glossaryEntries: activeGlossary,
                 bypassCooldown: bypassCooldown
             )
+            guard generation == activeScanGeneration else { return }
             state.isTranslating = false
             state.translatedText = output.text
             state.needsApplePackPrompt = output.needsApplePack
@@ -1437,7 +1521,7 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 speechService.speak(output.text, language: state.targetLanguage, rate: translationSettings.ttsSpeechRate)
             }
         } catch HakuCore.TranslationError.appleLanguagePackNotInstalled {
-            let concreteSrc = resolvedConcreteSource(for: text)
+            guard generation == activeScanGeneration else { return }
             if concreteSrc == state.targetLanguage {
                 state.isTranslating = false
                 state.translationHint = L10n.t("当前原文已是目标语言，无需翻译。", "Text is already in the target language.", state.language)
@@ -1448,7 +1532,16 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 state.statusText = L10n.t("正在呼出 Apple 原生翻译会话...", "Starting Apple Native translation...", state.language)
                 var cfg = TranslationSession.Configuration(source: srcLocale, target: dstLocale)
                 cfg.invalidate()
-                state.appleTaskMode = .translate(text, startTime: CFAbsoluteTimeGetCurrent())
+                state.appleTaskMode = .translate(
+                    text,
+                    startTime: CFAbsoluteTimeGetCurrent(),
+                    generation: generation,
+                    protectedText: protected.protectedText,
+                    replacements: protected.replacements,
+                    glossaryFingerprint: glossaryFP,
+                    source: concreteSrc,
+                    target: state.targetLanguage
+                )
                 state.appleTaskConfiguration = cfg
             } else {
                 state.isTranslating = false
@@ -1458,6 +1551,7 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
                 state.statusText = msg
             }
         } catch {
+            guard generation == activeScanGeneration else { return }
             state.isTranslating = false
             let msg: String
             if let txError = error as? HakuCore.TranslationError {
@@ -1468,17 +1562,6 @@ public final class OCROverlayWindowController: NSWindowController, NSWindowDeleg
             state.translationError = msg
             state.statusText = msg
         }
-    }
-
-    private static func isNearDuplicate(_ lhs: String, _ rhs: String) -> Bool {
-        if lhs == rhs { return true }
-        let a = lhs.filter { !$0.isWhitespace }
-        let b = rhs.filter { !$0.isWhitespace }
-        if a == b { return true }
-        let maxLen = max(a.count, b.count)
-        guard maxLen >= 10 else { return false }
-        let common = zip(a, b).prefix { $0 == $1 }.count
-        return Double(common) / Double(maxLen) > 0.94
     }
 
     private static func computeImageFingerprint(_ image: CGImage) -> UInt64 {
@@ -1826,9 +1909,9 @@ private struct SideBySideTranslatorView: View {
                     }
                 }
 
-            case .translate(let text, let start):
+            case .translate(let text, let start, _, let protectedText, _, _, _, _):
                 do {
-                    let response = try await session.translate(text)
+                    let response = try await session.translate(protectedText.isEmpty ? text : protectedText)
                     let elapsedMs = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded()))
                     await MainActor.run { onAppleTranslationCompleted(response.targetText, elapsedMs) }
                 } catch {
