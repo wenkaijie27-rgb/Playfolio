@@ -71,6 +71,11 @@ private final class PinnedStatusClickOverlay: NSView {
     var pinID: HakuMenuBarPinID
     var onLeftClick: ((HakuMenuBarPinID) -> Void)?
     var onRightClick: ((HakuMenuBarPinID, NSView) -> Void)?
+    var onDragDownToPopover: ((HakuMenuBarPinID) -> Void)?
+
+    private var dragStartScreenPoint: NSPoint?
+    private var didTriggerPopoverReturn = false
+    private var passThroughCommandDrag = false
 
     init(frame: NSRect, pinID: HakuMenuBarPinID) {
         self.pinID = pinID
@@ -85,6 +90,49 @@ private final class PinnedStatusClickOverlay: NSView {
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) {
             onRightClick?(pinID, self)
+            return
+        }
+        // Preserve native macOS Command+drag menu bar rearranging untouched.
+        if event.modifierFlags.contains(.command) {
+            passThroughCommandDrag = true
+            super.mouseDown(with: event)
+            return
+        }
+        passThroughCommandDrag = false
+        didTriggerPopoverReturn = false
+        dragStartScreenPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if passThroughCommandDrag {
+            super.mouseDragged(with: event)
+            return
+        }
+        guard !didTriggerPopoverReturn, let start = dragStartScreenPoint else { return }
+        let current = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+        if start.y - current.y > 24 {
+            didTriggerPopoverReturn = true
+            onDragDownToPopover?(pinID)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if passThroughCommandDrag {
+            passThroughCommandDrag = false
+            super.mouseUp(with: event)
+            return
+        }
+        defer {
+            dragStartScreenPoint = nil
+            didTriggerPopoverReturn = false
+        }
+        guard !didTriggerPopoverReturn else { return }
+        let current = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+        if let start = dragStartScreenPoint {
+            let dist = hypot(current.x - start.x, current.y - start.y)
+            if dist <= 6 {
+                onLeftClick?(pinID)
+            }
         } else {
             onLeftClick?(pinID)
         }
@@ -106,6 +154,8 @@ final class StatusBarController: NSObject {
     private var hostingView: NSHostingView<StatusPopoverView>?
     private var dropOverlay: StatusDropOverlayView?
     private var isPopupVisible = false
+    private var isLiveEditing = false
+    private let livePopoverStudio = PopoverStudioState()
     private var lastHiddenAt: CFAbsoluteTime = 0
     private var isDraggingOverStatusItem = false
 
@@ -120,6 +170,7 @@ final class StatusBarController: NSObject {
 
         configureStatusButton()
         configurePopupPanel()
+        livePopoverStudio.isLiveSystemPopover = true
         updateBadge()
         syncPinnedMenuBarItems()
     }
@@ -140,14 +191,15 @@ final class StatusBarController: NSObject {
             symbolName = "arrow.down.doc.fill"
             title = t(" 拖入", " Drop")
             tooltip = t("松开即可导入游戏目录、.exe、压缩包或 .swf", "Release to import game folder, .exe, archive, or .swf")
-        } else if runningCount > 0 {
-            symbolName = "play.circle.fill"
-            title = " \(runningCount)"
-            tooltip = t("\(PlayfolioBrand.name) — \(runningCount) 个游戏正在运行", "\(PlayfolioBrand.name) — \(runningCount) active game session(s)")
         } else {
-            symbolName = "gamecontroller.fill"
-            title = ""
-            tooltip = t("\(PlayfolioBrand.name) — 后台常驻游戏启动器与 Local OCR (⇧⌘T)", "\(PlayfolioBrand.name) — Resident Game Launcher & Local OCR (⇧⌘T)")
+            symbolName = appState.settings.menuBarIconStyle.systemImage
+            if runningCount > 0 {
+                title = appState.settings.showRunningCountInMenuBar ? " \(runningCount)" : ""
+                tooltip = t("\(PlayfolioBrand.name) — \(runningCount) 个游戏正在运行", "\(PlayfolioBrand.name) — \(runningCount) active game session(s)")
+            } else {
+                title = ""
+                tooltip = t("\(PlayfolioBrand.name) — 后台常驻游戏启动器与 Local OCR (⇧⌘T)", "\(PlayfolioBrand.name) — Resident Game Launcher & Local OCR (⇧⌘T)")
+            }
         }
 
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: PlayfolioBrand.name)
@@ -196,14 +248,15 @@ final class StatusBarController: NSObject {
             defer: false
         )
         panel.configureResizableDefaults(
-            min: NSSize(width: 290, height: 320),
-            max: NSSize(width: 640, height: 720)
+            min: NSSize(width: AppSettings.popoverMinWidth, height: AppSettings.popoverMinHeight),
+            max: NSSize(width: AppSettings.popoverMaxWidth, height: AppSettings.popoverMaxHeight)
         )
         panel.onUserResized = { [weak self] newSize in
             guard let self else { return }
             self.appState.settings.popoverCustomWidth = Double(newSize.width.rounded())
             self.appState.settings.popoverCustomHeight = Double(newSize.height.rounded())
             self.appState.syncPopoverStudioFromSettings(force: true)
+            self.syncLiveStudioFromSettings(force: true)
         }
         panel.level = .statusBar
         panel.isOpaque = false
@@ -227,14 +280,44 @@ final class StatusBarController: NSObject {
         appState.parallaxStore.hoverStyle = appState.settings.buttonHoverStyle
     }
 
+    private func syncLiveStudioFromSettings(force: Bool = false) {
+        livePopoverStudio.syncFromSettings(
+            widgets: AppSettings.sanitizedPopoverWidgets(appState.settings.popoverWidgets),
+            spans: appState.settings.resolvedWidgetSpansMap(),
+            pinnedItems: appState.settings.pinnedMenuBarItems,
+            width: appState.settings.popoverCustomWidth,
+            height: appState.settings.popoverCustomHeight,
+            force: force
+        )
+    }
+
+    private func handlePinnedItemDraggedDownToPopover(_ pin: HakuMenuBarPinID) {
+        let targetWidget = pin.popoverWidgetID
+        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "移回弹窗", titleEn: "Move to Popover") {
+            appState.settings.unpinFromMenuBar(pin)
+            var widgets = AppSettings.sanitizedPopoverWidgets(appState.settings.popoverWidgets)
+            if !widgets.contains(targetWidget) {
+                widgets.insert(targetWidget, at: 0)
+            }
+            appState.settings.popoverWidgets = widgets
+        }
+        syncLiveStudioFromSettings(force: true)
+        appState.notifyMenuBarPinsChanged()
+        appState.notifyPopoverLayoutChanged()
+        if !isPopupVisible {
+            showPopup()
+        }
+    }
+
     func syncPinnedMenuBarItems() {
+        updateBadge()
         let hasRunningGames = appState.activeSessions.contains(where: \.isRunning)
         let desiredPins = appState.settings.pinnedMenuBarItems.filter { pin in
             !pin.isTelemetryMetric || !appState.settings.showTelemetryInMenuBarOnlyWhenGaming || hasRunningGames
         }
 
         if desiredPins != visiblePinOrder {
-            // Rebuild NSStatusItems in reversed insertion order if order or membership changed so menu bar ordering stays predictable
+            // Rebuild NSStatusItems in reversed insertion order without autosaveName so user order always wins immediately.
             for (_, item) in pinnedStatusItems {
                 NSStatusBar.system.removeStatusItem(item)
             }
@@ -243,7 +326,6 @@ final class StatusBarController: NSObject {
 
             for pin in desiredPins.reversed() {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-                item.autosaveName = "HakuPlay.Pin.\(pin.rawValue)"
                 if let button = item.button {
                     let overlay = PinnedStatusClickOverlay(frame: button.bounds, pinID: pin)
                     overlay.autoresizingMask = [.width, .height]
@@ -252,6 +334,9 @@ final class StatusBarController: NSObject {
                     }
                     overlay.onRightClick = { [weak self] clickedPin, view in
                         self?.showPinnedItemContextMenu(clickedPin, anchorView: view)
+                    }
+                    overlay.onDragDownToPopover = { [weak self] draggedPin in
+                        self?.handlePinnedItemDraggedDownToPopover(draggedPin)
                     }
                     button.addSubview(overlay)
                 }
@@ -501,16 +586,25 @@ final class StatusBarController: NSObject {
     }
 
     private func makePopoverView() -> StatusPopoverView {
-        StatusPopoverView(
+        syncLiveStudioFromSettings(force: !isLiveEditing)
+        return StatusPopoverView(
             appState: appState,
-            isEditMode: false,
-            studioState: nil,
+            isEditMode: isLiveEditing,
+            studioState: isLiveEditing ? livePopoverStudio : nil,
+            isLiveSystemPopover: true,
+            onToggleLiveEditMode: { [weak self] in
+                guard let self else { return }
+                self.isLiveEditing.toggle()
+                self.syncLiveStudioFromSettings(force: true)
+                self.hostingView?.rootView = self.makePopoverView()
+            },
             closePopover: { [weak self] in self?.hidePopup() },
             closePopoverImmediately: { [weak self] in self?.hidePopupImmediately() }
         )
     }
 
     func applyLayoutFromSettings() {
+        syncLiveStudioFromSettings(force: !isLiveEditing)
         guard isPopupVisible,
               let panel = popupPanel,
               !panel.isActivelyResizing,
@@ -520,11 +614,14 @@ final class StatusBarController: NSObject {
         let targetSize = appState.settings.effectivePopoverSize()
         let buttonRectInScreen = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screenFrame = buttonWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var originX = buttonRectInScreen.midX - (targetSize.width / 2)
-        originX = max(screenFrame.minX + 8, min(originX, screenFrame.maxX - targetSize.width - 8))
-        let clampedHeight = min(targetSize.height, max(320, buttonRectInScreen.minY - screenFrame.minY - 12))
+        let maxW = min(AppSettings.popoverMaxWidth, screenFrame.width - 24)
+        let clampedWidth = min(maxW, max(AppSettings.popoverMinWidth, targetSize.width))
+        var originX = buttonRectInScreen.midX - (clampedWidth / 2)
+        originX = max(screenFrame.minX + 8, min(originX, screenFrame.maxX - clampedWidth - 8))
+        let maxH = min(AppSettings.popoverMaxHeight, max(AppSettings.popoverMinHeight, buttonRectInScreen.minY - screenFrame.minY - 12))
+        let clampedHeight = min(maxH, max(AppSettings.popoverMinHeight, targetSize.height))
         let finalY = max(screenFrame.minY + 6, buttonRectInScreen.minY - clampedHeight - 6)
-        let nextFrame = NSRect(x: originX, y: finalY, width: targetSize.width, height: clampedHeight)
+        let nextFrame = NSRect(x: originX, y: finalY, width: clampedWidth, height: clampedHeight)
         guard abs(panel.frame.width - nextFrame.width) > 0.5 || abs(panel.frame.height - nextFrame.height) > 0.5 else {
             return
         }
@@ -559,12 +656,19 @@ final class StatusBarController: NSObject {
         let buttonRectInScreen = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screenFrame = buttonWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        var originX = buttonRectInScreen.midX - (targetSize.width / 2)
-        originX = max(screenFrame.minX + 8, min(originX, screenFrame.maxX - targetSize.width - 8))
-        let clampedHeight = min(targetSize.height, max(320, buttonRectInScreen.minY - screenFrame.minY - 12))
+        let maxW = min(AppSettings.popoverMaxWidth, screenFrame.width - 24)
+        let clampedWidth = min(maxW, max(AppSettings.popoverMinWidth, targetSize.width))
+        var originX = buttonRectInScreen.midX - (clampedWidth / 2)
+        originX = max(screenFrame.minX + 8, min(originX, screenFrame.maxX - clampedWidth - 8))
+        let maxH = min(AppSettings.popoverMaxHeight, max(AppSettings.popoverMinHeight, buttonRectInScreen.minY - screenFrame.minY - 12))
+        let clampedHeight = min(maxH, max(AppSettings.popoverMinHeight, targetSize.height))
         let finalY = max(screenFrame.minY + 6, buttonRectInScreen.minY - clampedHeight - 6)
-        let startFrame = NSRect(x: originX, y: finalY + 6, width: targetSize.width, height: clampedHeight)
-        let finalFrame = NSRect(x: originX, y: finalY, width: targetSize.width, height: clampedHeight)
+        panel.configureResizableDefaults(
+            min: NSSize(width: AppSettings.popoverMinWidth, height: AppSettings.popoverMinHeight),
+            max: NSSize(width: maxW, height: maxH)
+        )
+        let startFrame = NSRect(x: originX, y: finalY + 6, width: clampedWidth, height: clampedHeight)
+        let finalFrame = NSRect(x: originX, y: finalY, width: clampedWidth, height: clampedHeight)
 
         panel.setFrame(startFrame, display: true)
         panel.alphaValue = 0
@@ -584,6 +688,7 @@ final class StatusBarController: NSObject {
     func hidePopupImmediately() {
         guard let panel = popupPanel else { return }
         isPopupVisible = false
+        isLiveEditing = false
         lastHiddenAt = CFAbsoluteTimeGetCurrent()
         removeDismissMonitors()
         panel.alphaValue = 0
@@ -593,6 +698,7 @@ final class StatusBarController: NSObject {
     func hidePopup() {
         guard isPopupVisible, let panel = popupPanel else { return }
         isPopupVisible = false
+        isLiveEditing = false
         lastHiddenAt = CFAbsoluteTimeGetCurrent()
         removeDismissMonitors()
 
@@ -713,6 +819,9 @@ final class StatusBarController: NSObject {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isPopupVisible else { return }
+                if self.isLiveEditing && (self.livePopoverStudio.activeDragWidget != nil || self.livePopoverStudio.activeResizeWidget != nil) {
+                    return
+                }
                 let mouseLoc = NSEvent.mouseLocation
                 if let btnFrame = self.statusItem.button?.window?.frame.insetBy(dx: -2, dy: -2),
                    btnFrame.contains(mouseLoc) {

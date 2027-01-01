@@ -53,9 +53,9 @@ struct LogViewerSheet: View {
                     )
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(res.prompt, forType: .string)
-                    notice.flash(appState.t("已复制给 AI (~\(res.estimatedTokens) tokens)", "Copied for AI (~\(res.estimatedTokens) tokens)"))
+                    notice.flash(appState.t("已复制给大模型 (~\(res.estimatedTokens) tokens)", "Copied for LLM (~\(res.estimatedTokens) tokens)"))
                 } label: {
-                    Label(appState.t("复制给 AI 排障", "Copy for AI"), systemImage: "wand.and.stars")
+                    Label(appState.t("复制给大模型排障", "Copy for LLM"), systemImage: "wand.and.stars")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -64,7 +64,7 @@ struct LogViewerSheet: View {
                     dismiss()
                     appState.openAITroubleshooter(gameID: session.game.id, sessionID: matchingSession?.id)
                 } label: {
-                    Label(appState.t("AI 排障助手", "Troubleshooter"), systemImage: "arrow.up.right.square")
+                    Label(appState.t("大模型排障助手", "LLM Troubleshooter"), systemImage: "arrow.up.right.square")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -136,9 +136,9 @@ struct InstallLogSheet: View {
                     )
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(res.prompt, forType: .string)
-                    notice.flash(appState.t("已复制给 AI (~\(res.estimatedTokens) tokens)", "Copied for AI (~\(res.estimatedTokens) tokens)"))
+                    notice.flash(appState.t("已复制给大模型 (~\(res.estimatedTokens) tokens)", "Copied for LLM (~\(res.estimatedTokens) tokens)"))
                 } label: {
-                    Label(appState.t("复制给 AI 排障", "Copy for AI"), systemImage: "wand.and.stars")
+                    Label(appState.t("复制给大模型排障", "Copy for LLM"), systemImage: "wand.and.stars")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

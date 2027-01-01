@@ -37,6 +37,8 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
     public var popoverCustomHeight: Double
     public var pinnedMenuBarItems: [HakuMenuBarPinID]?
     public var showTelemetryInMenuBarOnlyWhenGaming: Bool?
+    public var menuBarIconStyle: HakuMenuBarIconStyle?
+    public var showRunningCountInMenuBar: Bool?
     public var catalogSources: [GameCatalogSource]
     public var communityFeeds: [CommunityFeedSource]?
     public var runtimeDefaults: GlobalRuntimeDefaults?
@@ -81,6 +83,8 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
         popoverCustomHeight: Double,
         pinnedMenuBarItems: [HakuMenuBarPinID]? = [],
         showTelemetryInMenuBarOnlyWhenGaming: Bool? = true,
+        menuBarIconStyle: HakuMenuBarIconStyle? = nil,
+        showRunningCountInMenuBar: Bool? = nil,
         catalogSources: [GameCatalogSource],
         communityFeeds: [CommunityFeedSource]? = nil,
         runtimeDefaults: GlobalRuntimeDefaults? = nil,
@@ -127,6 +131,8 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
         self.popoverCustomHeight = popoverCustomHeight
         self.pinnedMenuBarItems = pinnedMenuBarItems
         self.showTelemetryInMenuBarOnlyWhenGaming = showTelemetryInMenuBarOnlyWhenGaming
+        self.menuBarIconStyle = menuBarIconStyle
+        self.showRunningCountInMenuBar = showRunningCountInMenuBar
         self.catalogSources = catalogSources
         self.communityFeeds = communityFeeds
         self.runtimeDefaults = runtimeDefaults
@@ -343,7 +349,7 @@ public struct SettingsBackupImportResult: Equatable, Sendable {
             )
         ]
         if restoredTranslationSettings {
-            parts.append(L10n.t("AI 翻译配置", "Translation config", lang))
+            parts.append(L10n.t("大模型翻译配置", "LLM translation config", lang))
         }
         if matchedGameRecipeCount > 0 {
             parts.append(L10n.t("同步 \(matchedGameRecipeCount) 款游戏兼容配置", "applied \(matchedGameRecipeCount) game recipe(s)", lang))
@@ -425,6 +431,8 @@ extension AppSettings {
             popoverCustomHeight: popoverCustomHeight,
             pinnedMenuBarItems: pinnedMenuBarItems,
             showTelemetryInMenuBarOnlyWhenGaming: showTelemetryInMenuBarOnlyWhenGaming,
+            menuBarIconStyle: menuBarIconStyle,
+            showRunningCountInMenuBar: showRunningCountInMenuBar,
             catalogSources: catalogSources,
             communityFeeds: communityFeeds,
             runtimeDefaults: runtimeDefaults,
@@ -476,7 +484,7 @@ extension AppSettings {
         autoCheckAppUpdates = snapshot.autoCheckAppUpdates
         autoDownloadAppUpdates = snapshot.autoDownloadAppUpdates
         if !snapshot.popoverWidgets.isEmpty {
-            popoverWidgets = snapshot.popoverWidgets
+            popoverWidgets = Self.sanitizedPopoverWidgets(snapshot.popoverWidgets)
         }
         popoverWidgetSpans = snapshot.popoverWidgetSpans
         popoverCustomWidth = snapshot.popoverCustomWidth
@@ -486,6 +494,12 @@ extension AppSettings {
         }
         if let onlyWhenGaming = snapshot.showTelemetryInMenuBarOnlyWhenGaming {
             showTelemetryInMenuBarOnlyWhenGaming = onlyWhenGaming
+        }
+        if let iconStyle = snapshot.menuBarIconStyle {
+            menuBarIconStyle = iconStyle
+        }
+        if let showCount = snapshot.showRunningCountInMenuBar {
+            showRunningCountInMenuBar = showCount
         }
         if let incomingCommunityFeeds = snapshot.communityFeeds {
             communityFeeds = incomingCommunityFeeds

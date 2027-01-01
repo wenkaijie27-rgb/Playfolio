@@ -28,9 +28,10 @@ public struct HakuPopoverWidgetSpan: Codable, Equatable, Hashable, Sendable {
     }
 
     public static func gridColumns(forContentWidth width: CGFloat) -> Int {
-        if width < 325 { return 3 }
-        if width < 460 { return 4 }
-        if width < 550 { return 5 }
+        if width < 280 { return 2 }
+        if width < 360 { return 3 }
+        if width < 480 { return 4 }
+        if width < 620 { return 5 }
         return 6
     }
 
@@ -47,6 +48,31 @@ public struct HakuPopoverWidgetSpan: Codable, Equatable, Hashable, Sendable {
 
     public var badgeText: String {
         "\(cols)×\(rows)"
+    }
+}
+
+/// Selectable monochrome template icon styles for the macOS system Menu Bar.
+public enum HakuMenuBarIconStyle: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
+    case appLogo
+    case gameController
+    case minimalDot
+
+    public var id: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .appLogo: "square.stack.3d.up.fill"
+        case .gameController: "gamecontroller.fill"
+        case .minimalDot: "circle.inset.filled"
+        }
+    }
+
+    public func localizedTitle(_ lang: AppLanguage) -> String {
+        switch self {
+        case .appLogo: L10n.t("应用图标", "App Icon", lang)
+        case .gameController: L10n.t("游戏手柄", "Game Controller", lang)
+        case .minimalDot: L10n.t("极简圆点", "Minimal Dot", lang)
+        }
     }
 }
 
@@ -110,6 +136,20 @@ public enum HakuMenuBarPinID: String, CaseIterable, Codable, Identifiable, Hasha
         case .quickMute: L10n.t("静音", "Mute", lang)
         }
     }
+
+    /// Maps a pinned Menu Bar chip back to the active core widget card in the Popover.
+    public var popoverWidgetID: HakuPopoverWidgetID {
+        switch self {
+        case .fps: .fpsMeter
+        case .memory: .memoryMeter
+        case .cpu: .cpuMeter
+        case .gpu: .gpuMeter
+        case .telemetryCombo: .telemetryOverview
+        case .localOCR: .localOCR
+        case .hdUpscaler: .gameBoostBar
+        case .quickMute: .gameBoostBar
+        }
+    }
 }
 
 public enum HakuPopoverWidgetID: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
@@ -131,6 +171,24 @@ public enum HakuPopoverWidgetID: String, CaseIterable, Codable, Identifiable, Ha
     case quickDropZone
 
     public var id: String { rawValue }
+
+    /// The 9 crisp core widgets exposed in the Popover Studio and live Popover UI.
+    /// Legacy enum cases remain decodable for backward compatibility with older backups/UserDefaults.
+    public static let activeLibraryCases: [HakuPopoverWidgetID] = [
+        .activeSessions,
+        .telemetryOverview,
+        .fpsMeter,
+        .memoryMeter,
+        .cpuMeter,
+        .gpuMeter,
+        .gameBoostBar,
+        .localOCR,
+        .quickLaunch
+    ]
+
+    public var isDeprecatedInStudio: Bool {
+        !Self.activeLibraryCases.contains(self)
+    }
 
     public var menuBarPinID: HakuMenuBarPinID? {
         switch self {
@@ -190,9 +248,9 @@ public enum HakuPopoverWidgetID: String, CaseIterable, Codable, Identifiable, Ha
         case .runtimeHealth:
             return HakuPopoverWidgetSpan(cols: 2, rows: 1)
         case .activeSessions, .gameBoostBar, .telemetryOverview:
-            return HakuPopoverWidgetSpan(cols: 3, rows: 1)
+            return HakuPopoverWidgetSpan(cols: 2, rows: 1)
         case .quickLaunch, .quickDropZone:
-            return HakuPopoverWidgetSpan(cols: 3, rows: 2)
+            return HakuPopoverWidgetSpan(cols: 2, rows: 2)
         }
     }
 
@@ -304,15 +362,15 @@ public enum HakuPopoverLayoutPreset: String, CaseIterable, Identifiable, Sendabl
     public var widgets: [HakuPopoverWidgetID] {
         switch self {
         case .fullLauncher:
-            [.localOCR, .openLibrary, .upscalerToggle, .activeSessions, .telemetryOverview, .gameBoostBar, .quickLaunch, .runtimeHealth]
+            [.activeSessions, .telemetryOverview, .gameBoostBar, .localOCR, .quickLaunch]
         case .telemetryHUD:
-            [.localOCR, .upscalerToggle, .fpsMeter, .memoryMeter, .telemetryOverview, .activeSessions, .gameBoostBar]
+            [.fpsMeter, .memoryMeter, .cpuMeter, .gpuMeter, .telemetryOverview, .activeSessions, .gameBoostBar]
         case .compactHUD:
-            [.localOCR, .upscalerToggle, .gameBoostBar, .activeSessions]
+            [.activeSessions, .gameBoostBar, .localOCR]
         case .quickDrop:
-            [.localOCR, .importFolder, .importArchive, .quickDropZone, .quickLaunch]
+            [.telemetryOverview, .localOCR, .quickLaunch]
         case .minimalLibrary:
-            [.localOCR, .openLibrary, .discoverGames, .quickLaunch]
+            [.localOCR, .quickLaunch]
         }
     }
 
@@ -321,7 +379,7 @@ public enum HakuPopoverLayoutPreset: String, CaseIterable, Identifiable, Sendabl
         case .fullLauncher: L10n.t("全能控制台 (默认)", "Full Control Center (Default)", lang)
         case .telemetryHUD: L10n.t("性能监控 HUD", "Telemetry HUD", lang)
         case .compactHUD: L10n.t("游戏伴侣紧凑 HUD", "Compact Companion HUD", lang)
-        case .quickDrop: L10n.t("拖拽极速导入", "Quick Import & Drop", lang)
+        case .quickDrop: L10n.t("精简监控与启动", "Compact Monitor", lang)
         case .minimalLibrary: L10n.t("极简游戏启动器", "Minimal Launcher", lang)
         }
     }

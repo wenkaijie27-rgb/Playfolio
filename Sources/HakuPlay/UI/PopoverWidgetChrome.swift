@@ -206,7 +206,10 @@ public final class PopoverStudioState {
     public var isPointerInPopover: Bool = false
     public var isPointerInMenuBarStrip: Bool = false
     public var isOutsideToRemove: Bool = false
+    public var isPinDragInPopover: Bool = false
     public var isPinDragOutsideToRemove: Bool = false
+    public var isPinDragToSystemMenuBar: Bool = false
+    @ObservationIgnored public var isLiveSystemPopover: Bool = false
 
     public var liveWidth: CGFloat = 384
     public var liveHeight: CGFloat = 520
@@ -345,6 +348,7 @@ public final class PopoverStudioState {
             dragOrigin = origin
             isOutsideToRemove = false
             isPointerInMenuBarStrip = false
+            isPinDragToSystemMenuBar = false
             lastMagneticIndex = currentWidgets.firstIndex(of: widget)
             lastPinMagneticIndex = nil
         }
@@ -356,11 +360,20 @@ public final class PopoverStudioState {
         guard let dragged = activeDragWidget else { return }
 
         let canPinToMenuBar = (dragged.menuBarPinID != nil)
-        let insideMenuBar = canPinToMenuBar
+        let insideStudioMenuBar = canPinToMenuBar
             && menuBarDropFrame.width > 40
             && menuBarDropFrame.height > 12
             && menuBarDropFrame.insetBy(dx: -12, dy: -16).contains(location)
+        let nearSystemMenuBar: Bool = {
+            guard isLiveSystemPopover, canPinToMenuBar else { return false }
+            let mouseY = NSEvent.mouseLocation.y
+            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+            let thresholdY = (screen?.visibleFrame.maxY ?? .infinity) - 18
+            return location.y < -18 || mouseY >= thresholdY
+        }()
+        let insideMenuBar = insideStudioMenuBar || nearSystemMenuBar
         isPointerInMenuBarStrip = insideMenuBar
+        isPinDragToSystemMenuBar = nearSystemMenuBar
 
         if insideMenuBar, let pinID = dragged.menuBarPinID {
             isPointerInPopover = false
@@ -444,11 +457,16 @@ public final class PopoverStudioState {
         let dragged = activeDragWidget
         if isPointerInMenuBarStrip, let pinID = dragged?.menuBarPinID {
             let committedWidgets = initialDragWidgets.isEmpty ? liveWidgets : initialDragWidgets
-            let committedPins = livePinnedItems
+            var committedPins = livePinnedItems
+            if !committedPins.contains(pinID) {
+                committedPins.append(pinID)
+            }
             liveWidgets = committedWidgets
+            livePinnedItems = committedPins
             activeDragWidget = nil
             isPointerInPopover = false
             isPointerInMenuBarStrip = false
+            isPinDragToSystemMenuBar = false
             isOutsideToRemove = false
             initialDragWidgets = []
             initialPinnedItems = []
@@ -477,6 +495,7 @@ public final class PopoverStudioState {
         activeDragWidget = nil
         isPointerInPopover = false
         isPointerInMenuBarStrip = false
+        isPinDragToSystemMenuBar = false
         isOutsideToRemove = false
         initialDragWidgets = []
         initialPinnedItems = []
@@ -485,16 +504,29 @@ public final class PopoverStudioState {
         return committed
     }
 
-    // MARK: - Menu Bar Strip Chip Dragging (Reorder / Drag-Down-to-Unpin)
+    // MARK: - Menu Bar Strip Chip Dragging (Reorder / Drag-Down-to-Popover / Drag-Out-to-Unpin)
 
-    public func beginPinDrag(pin: HakuMenuBarPinID, location: CGPoint, currentPinnedItems: [HakuMenuBarPinID]) {
+    public func beginPinDrag(
+        pin: HakuMenuBarPinID,
+        location: CGPoint,
+        currentPinnedItems: [HakuMenuBarPinID],
+        currentWidgets: [HakuPopoverWidgetID]? = nil
+    ) {
         guard activeResizeWidget == nil, activeDragWidget == nil else { return }
         if activeDragPinID == nil {
             initialPinnedItems = currentPinnedItems
             livePinnedItems = currentPinnedItems
+            if let currentWidgets {
+                initialDragWidgets = currentWidgets
+                liveWidgets = currentWidgets
+            } else {
+                initialDragWidgets = liveWidgets
+            }
             activeDragPinID = pin
+            isPinDragInPopover = false
             isPinDragOutsideToRemove = false
             lastPinMagneticIndex = currentPinnedItems.firstIndex(of: pin)
+            lastMagneticIndex = nil
         }
         updatePinDrag(location: location)
     }
@@ -502,11 +534,23 @@ public final class PopoverStudioState {
     public func updatePinDrag(location: CGPoint) {
         dragLocation = location
         guard let dragged = activeDragPinID else { return }
-        let stripBoundary = menuBarDropFrame.insetBy(dx: -24, dy: -28)
-        let inside = menuBarDropFrame.width > 40 && stripBoundary.contains(location)
-        isPinDragOutsideToRemove = !inside
+        let stripBoundary = menuBarDropFrame.insetBy(dx: -24, dy: -20)
+        let insideStrip = menuBarDropFrame.width > 40 && stripBoundary.contains(location)
+        let insidePopover = !insideStrip
+            && popoverFrame.width > 20
+            && popoverFrame.height > 20
+            && popoverFrame.insetBy(dx: -16, dy: -16).contains(location)
 
-        if inside {
+        isPinDragInPopover = insidePopover
+        isPinDragOutsideToRemove = !insideStrip && !insidePopover
+
+        if insideStrip {
+            if liveWidgets != initialDragWidgets {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                    liveWidgets = initialDragWidgets
+                }
+                lastMagneticIndex = nil
+            }
             let targetIndex = computeHorizontalPinInsertionIndex(excluding: dragged, at: location)
             var next = livePinnedItems.filter { $0 != dragged }
             let clamped = min(next.count, max(0, targetIndex))
@@ -520,22 +564,68 @@ public final class PopoverStudioState {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 }
             }
+        } else if insidePopover {
+            let targetWidget = dragged.popoverWidgetID
+            if !initialDragWidgets.contains(targetWidget) {
+                let targetIndex = computeMagneticInsertionIndex(excluding: targetWidget, at: location)
+                var next = initialDragWidgets.filter { $0 != targetWidget }
+                let clamped = min(next.count, max(0, targetIndex))
+                next.insert(targetWidget, at: clamped)
+                if next != liveWidgets {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                        liveWidgets = next
+                    }
+                    if lastMagneticIndex != clamped {
+                        lastMagneticIndex = clamped
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    }
+                }
+            }
+        } else if liveWidgets != initialDragWidgets {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                liveWidgets = initialDragWidgets
+            }
+            lastMagneticIndex = nil
         }
     }
 
     @discardableResult
-    public func endPinDrag() -> [HakuMenuBarPinID] {
-        if let dragged = activeDragPinID, isPinDragOutsideToRemove {
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
-                livePinnedItems.removeAll { $0 == dragged }
+    public func endPinDragReturningCommit() -> (pinnedItems: [HakuMenuBarPinID], widgets: [HakuPopoverWidgetID], movedWidget: HakuPopoverWidgetID?) {
+        var movedWidget: HakuPopoverWidgetID? = nil
+        if let dragged = activeDragPinID {
+            if isPinDragInPopover {
+                let targetWidget = dragged.popoverWidgetID
+                movedWidget = targetWidget
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                    livePinnedItems.removeAll { $0 == dragged }
+                    if !liveWidgets.contains(targetWidget) {
+                        liveWidgets.append(targetWidget)
+                    }
+                }
+            } else if isPinDragOutsideToRemove {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                    livePinnedItems.removeAll { $0 == dragged }
+                }
+                liveWidgets = initialDragWidgets
+            } else {
+                liveWidgets = initialDragWidgets
             }
         }
-        let committed = livePinnedItems
+        let committedPins = livePinnedItems
+        let committedWidgets = liveWidgets.isEmpty ? initialDragWidgets : liveWidgets
         activeDragPinID = nil
+        isPinDragInPopover = false
         isPinDragOutsideToRemove = false
         initialPinnedItems = []
+        initialDragWidgets = []
         lastPinMagneticIndex = nil
-        return committed
+        lastMagneticIndex = nil
+        return (committedPins, committedWidgets, movedWidget)
+    }
+
+    @discardableResult
+    public func endPinDrag() -> [HakuMenuBarPinID] {
+        endPinDragReturningCommit().pinnedItems
     }
 
     private func computeHorizontalPinInsertionIndex(excluding pin: HakuMenuBarPinID, at location: CGPoint) -> Int {
@@ -893,15 +983,19 @@ public struct PopoverStudioFloatingDragCard: View {
             .allowsHitTesting(false)
             .zIndex(999)
         } else if let pin = studioState.activeDragPinID {
+            let movingToPopover = studioState.isPinDragInPopover
             let removing = studioState.isPinDragOutsideToRemove
-            let color: Color = removing ? .red : .green
+            let color: Color = movingToPopover ? .accentColor : (removing ? .red : .green)
+            let badgeLabel = movingToPopover
+                ? L10n.t("松开放回弹窗", "Drop into Popover", lang)
+                : (removing ? L10n.t("松开取消固定", "Release to Unpin", lang) : L10n.t("调整菜单栏顺序", "Reorder Menu Bar", lang))
             HStack(spacing: 6) {
                 Image(systemName: pin.systemImage)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(color)
                 Text(pin.sampleMenuBarText(lang))
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                Text(removing ? L10n.t("松开取消固定", "Release to Unpin", lang) : L10n.t("调整菜单栏顺序", "Reorder Menu Bar", lang))
+                Text(badgeLabel)
                     .font(.system(size: 9.5, weight: .bold))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -958,10 +1052,10 @@ public struct WYSIWYGResizablePopoverStage<Content: View>: View {
 
     public init(
         studioState: PopoverStudioState,
-        minWidth: CGFloat = 290,
-        maxWidth: CGFloat = 620,
-        minHeight: CGFloat = 320,
-        maxHeight: CGFloat = 600,
+        minWidth: CGFloat = 240,
+        maxWidth: CGFloat = 820,
+        minHeight: CGFloat = 220,
+        maxHeight: CGFloat = 900,
         availableWidth: CGFloat? = nil,
         lang: AppLanguage,
         onCommitResize: @escaping (Double, Double) -> Void,
@@ -989,7 +1083,7 @@ public struct WYSIWYGResizablePopoverStage<Content: View>: View {
     public static func computeFitScale(effectiveWidth: CGFloat, availableWidth: CGFloat?) -> CGFloat {
         guard let availableWidth, availableWidth > 100 else { return 1.0 }
         let needed = effectiveWidth + 28
-        return min(1.0, max(0.38, (availableWidth - 16) / needed))
+        return min(1.0, max(0.28, (availableWidth - 16) / needed))
     }
 
     private var fitScale: CGFloat {
@@ -1045,7 +1139,7 @@ public struct WYSIWYGResizablePopoverStage<Content: View>: View {
                                 onCommitResize(finalSize.width, finalSize.height)
                             }
                     )
-                    .help(L10n.t("左右拖拽实时调整弹窗宽度（自动切换 3–6 列）", "Drag horizontally to resize popover width (3-6 adaptive cols)", lang))
+                    .help(L10n.t("左右拖拽实时调整弹窗宽度（自动切换 2–6 列）", "Drag horizontally to resize popover width (2-6 adaptive cols)", lang))
             }
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: scaledW, height: scaledH, alignment: .topLeading)

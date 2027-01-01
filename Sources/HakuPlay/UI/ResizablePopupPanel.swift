@@ -25,8 +25,8 @@ open class ResizablePopupPanel: NSPanel {
     open override var canBecomeKey: Bool { true }
     open override var canBecomeMain: Bool { false }
 
-    public var minPopupSize = NSSize(width: 290, height: 320)
-    public var maxPopupSize = NSSize(width: 660, height: 760)
+    public var minPopupSize = NSSize(width: 240, height: 220)
+    public var maxPopupSize = NSSize(width: 820, height: 900)
     public var onUserResized: ((NSSize) -> Void)?
     public private(set) var isActivelyResizing = false
 

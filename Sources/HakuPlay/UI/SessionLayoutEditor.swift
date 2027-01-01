@@ -5,12 +5,15 @@ import SwiftUI
     @Published var popup = false
     @Published var undoBar: [SessionLayout] = []
     @Published var undoPopup: [SessionLayout] = []
-    let demos: [RunningSession] = ["竞技场之神", "Moonlight · Chapter II"].enumerated().map { n, title in
-        let s = RunningSession(game: GameEntry(title: title, rootPath: "/tmp", engine: .windowsNative), backend: .microWine)
+    let demos: [RunningSession] = [
+        ("Moonlight · Chapter II", GameEngine.rpgMakerMV, RuntimeBackend.wkWebView, 0.75, HDUpscaleFactor.adaptive),
+        ("竞技场之神", GameEngine.windowsNative, RuntimeBackend.microWine, 0.35, HDUpscaleFactor.off1x)
+    ].map { title, engine, backend, vol, upscale in
+        let s = RunningSession(game: GameEntry(title: title, rootPath: "/tmp", engine: engine), backend: backend)
         s.supportsLiveAudio = true
         s.supportsLiveSpeed = true
-        s.volume = n == 0 ? 0.75 : 0.35
-        s.upscaleFactor = n == 0 ? .adaptive : .off1x
+        s.volume = vol
+        s.upscaleFactor = upscale
         return s
     }
 }
@@ -27,15 +30,20 @@ struct SessionLayoutEditor: View {
         guard next != layout else { return }
         if popup {
             if remember { draft.undoPopup.append(layout) }
-            appState.settings.sessionPopupLayout = next
+            appState.recordSettingsChange(scope: .gameplayAndBoost, titleZh: "调整弹窗控制栏", titleEn: "Popup Control Bar") {
+                appState.settings.sessionPopupLayout = next
+            }
         } else {
             if remember { draft.undoBar.append(layout) }
-            appState.settings.sessionBarLayout = next
+            appState.recordSettingsChange(scope: .gameplayAndBoost, titleZh: "调整底部控制栏", titleEn: "Window Control Bar") {
+                appState.settings.sessionBarLayout = next
+            }
         }
     }
     private func name(_ id: String) -> String {
         let labels = ["status":t("状态","Status"), "title":t("游戏名称","Game"), "engine":t("引擎","Engine"),
                       "duration":t("运行时长","Time"), "gap":t("弹性间距","Spacer"), "logs":t("日志","Logs"),
+                      "fps":"FPS", "cpu":"CPU",
                       "memory":t("内存","RAM"), "audio":t("音量","Volume"), "speed":t("倍速","Speed"),
                       "display":t("画面增强","Display"), "stop":t("停止","Stop")]
         return labels[id] ?? id.uppercased()
@@ -43,35 +51,13 @@ struct SessionLayoutEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                ForEach([(false, t("主窗口底栏", "Window bar")), (true, t("弹窗 · 运行中游戏", "Popup · Active games"))], id: \.0) { option in
-                    let isSelected = draft.popup == option.0
-                    Button {
-                        draft.popup = option.0
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.caption)
-                                .foregroundStyle(isSelected ? Color.black : Color.secondary)
-                            Text(option.1)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(isSelected ? .black : .primary)
-                        .background(
-                            isSelected ? Color.accentColor : Color.primary.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(isSelected ? Color.clear : Color.primary.opacity(0.10), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityValue(isSelected ? t("已选中", "Selected") : "")
+                Picker("", selection: $draft.popup) {
+                    Text(t("主窗口底栏", "Window bar")).tag(false)
+                    Text(t("弹窗 · 运行中游戏", "Popup · Active games")).tag(true)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
                 Spacer(minLength: 0)
             }
             HStack {

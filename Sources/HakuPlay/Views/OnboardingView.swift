@@ -118,18 +118,24 @@ struct OnboardingView: View {
                             .foregroundStyle(isCurrent ? .black : (isPast ? .green : .secondary))
                         Text(item.shortTitle(lang))
                             .font(.caption2.weight(isCurrent ? .bold : .medium))
-                            .foregroundStyle(isCurrent ? .black : .primary)
+                            .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
                     .background(
-                        isCurrent ? Color.accentColor : Color.primary.opacity(0.07),
+                        isCurrent ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06),
                         in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(isCurrent ? Color.accentColor.opacity(0.65) : Color.clear, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .accessibilityValue(isCurrent ? t("已选中", "Selected") : "")
             }
         }
     }
@@ -255,7 +261,7 @@ struct OnboardingView: View {
                     badge: "MTool",
                     tint: .blue,
                     title: t("MTool 词典与原生游戏汉化工坊", "MTool Dictionaries & Native Localization Studio"),
-                    detail: t("支持导入游戏自带 ManualTransFile.json，或在「AI 与翻译工作台」导出上下文 Markdown + 提示词并一键生成无损汉化副本。", "Auto-load ManualTransFile.json or export context-preserving Markdown + LLM prompts to build non-destructive translated clones.")
+                    detail: t("支持导入游戏自带 ManualTransFile.json，或在「大模型与翻译工作台」导出上下文 Markdown + 提示词并一键生成无损汉化副本。", "Auto-load ManualTransFile.json or export context-preserving Markdown + LLM prompts to build non-destructive translated clones.")
                 )
                 tierRow(
                     badge: "⇧⌘T",
@@ -386,22 +392,14 @@ struct OnboardingView: View {
     }
 
     private func launchActionCard(icon: String, tint: Color, title: String, detail: String, action: @escaping () -> Void) -> some View {
-        AppleTVParallaxButton(
-            id: "onboarding.action.\(icon)",
-            store: appState.parallaxStore,
-            maxTiltDegrees: 6.5,
-            maxOffset: 5.0,
-            cornerRadius: 13,
-            accentGlow: tint,
-            action: action
-        ) { parallax, hovered in
+        Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(tint)
-                    .offset(x: parallax.width * 0.75, y: parallax.height * 0.75)
                 Text(title)
                     .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
                 Text(detail)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -410,8 +408,14 @@ struct OnboardingView: View {
             }
             .padding(13)
             .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
-            .background(Color.primary.opacity(hovered ? 0.085 : 0.05), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(tint.opacity(0.24), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
+        .buttonStyle(.plain)
     }
 
     private var footerBar: some View {

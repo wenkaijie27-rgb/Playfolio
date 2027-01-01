@@ -292,7 +292,12 @@ struct RPGMakerSaveEditorSheet: View {
                                 Button {
                                     model.loadFile(file.url, language: appState.lang)
                                 } label: {
-                                    Text((selected ? "✓  " : "    ") + "\(file.displayName) · \(file.sourceLocation.localizedLabel(appState.lang)) · \(file.format.localizedBadge(appState.lang))")
+                                    let title = "\(file.displayName) · \(file.sourceLocation.localizedLabel(appState.lang)) · \(file.format.localizedBadge(appState.lang))"
+                                    if selected {
+                                        Label(title, systemImage: "checkmark")
+                                    } else {
+                                        Text(title)
+                                    }
                                 }
                                 .accessibilityAddTraits(selected ? .isSelected : [])
                             }
@@ -307,6 +312,7 @@ struct RPGMakerSaveEditorSheet: View {
                         }
                     }
                     .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))

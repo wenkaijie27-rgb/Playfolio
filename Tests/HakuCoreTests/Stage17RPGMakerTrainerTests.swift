@@ -538,20 +538,22 @@ struct Stage17RPGMakerTrainerTests {
         #expect(!activeLines.contains("removeChildWindow("))
     }
 
-    @Test("v0.9.8 build 40 QA regression: Popover studio scales 520px/620px cleanly inside narrow stage")
+    @Test("v0.9.8 build 44 QA regression: Popover studio scales 520px/620px/820px cleanly inside narrow stage")
     func testPopoverStudioFitScalePreventsClipping() throws {
         let sourceURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("Sources/HakuPlay/UI/PopoverWidgetChrome.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         #expect(source.contains("func computeFitScale("))
-        #expect(source.contains("max(0.38,"))
-        // Mathematical verification mirroring computeFitScale for 520px & 620px inside 340px stage
+        #expect(source.contains("max(0.28,"))
+        // Mathematical verification mirroring computeFitScale for 520px, 620px & 820px inside 340px stage
         func fit(_ effW: CGFloat, _ avail: CGFloat) -> CGFloat {
-            min(1.0, max(0.38, (avail - 16) / (effW + 28)))
+            min(1.0, max(0.28, (avail - 16) / (effW + 28)))
         }
         let s520 = fit(520, 340)
         #expect((520 + 18) * s520 <= 340)
         let s620 = fit(620, 340)
         #expect((620 + 18) * s620 <= 340)
+        let s820 = fit(820, 340)
+        #expect((820 + 18) * s820 <= 340)
     }
 }

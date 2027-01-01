@@ -56,8 +56,8 @@ struct TranslationSettingsView: View {
                     InfoHintButton(
                         title: appState.t("零模型内置说明", "No Bundled Models"),
                         message: appState.t(
-                            "Playfolio 不会内置或下载任何本地 AI 模型：Apple 原生翻译复用 macOS 系统级语言包；Google 在线翻译直接走 HTTPS 请求（0 MB 本地占用）。",
-                            "Playfolio bundles zero AI models. Apple Native uses macOS system language packs; Google Translate uses lightweight HTTPS (0 MB local disk)."
+                            "Playfolio 不会内置或下载任何本地大模型：Apple 原生翻译复用 macOS 系统级语言包；Google 在线翻译直接走 HTTPS 请求（0 MB 本地占用）。",
+                            "Playfolio bundles zero local LLM models. Apple Native uses macOS system language packs; Google Translate uses lightweight HTTPS (0 MB local disk)."
                         )
                     )
                     Spacer()
@@ -554,7 +554,7 @@ struct TranslationSettingsView: View {
                     .foregroundStyle(Color.accentColor)
                 Text(appState.t(
                     "实时翻译窗、MTool 词典、社区订阅源与大模型排障工作台位于主窗口。",
-                    "Side-by-side live translator, MTool dictionaries, BYOS feeds & AI diagnostics live in the Main Window."
+                    "Side-by-side live translator, MTool dictionaries, BYOS feeds & LLM diagnostics live in the Main Window."
                 ))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -562,7 +562,7 @@ struct TranslationSettingsView: View {
                 Button {
                     appState.openAIStudio(.liveTranslation)
                 } label: {
-                    Label(appState.t("打开 AI 与翻译工作台", "Open AI & Translation Studio"), systemImage: "arrow.up.right.square")
+                    Label(appState.t("打开大模型与翻译工作台", "Open LLM & Translation Studio"), systemImage: "arrow.up.right.square")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

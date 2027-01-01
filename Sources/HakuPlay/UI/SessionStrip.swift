@@ -34,10 +34,24 @@ struct SessionStrip: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             line(visibleItems)
+            let hiddenCount = preview ? 0 : max(0, layout.items.filter { $0 != "gap" }.count - visibleItems.filter { $0 != "gap" }.count)
             Button { state.expanded.toggle() } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 23, height: 23).contentShape(Rectangle())
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(width: 23, height: 23)
+                        .contentShape(Rectangle())
+                    if hiddenCount > 0 {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 5.5, height: 5.5)
+                            .offset(x: -2, y: 2)
+                    }
+                }
             }
-            .buttonStyle(.plain).help(t("全部控制", "All controls") + " · " + session.game.displayTitle)
+            .buttonStyle(.plain)
+            .help(hiddenCount > 0
+                ? t("全部控制（还有 \(hiddenCount) 项隐藏于此）", "All controls (\(hiddenCount) more inside)") + " · " + session.game.displayTitle
+                : t("全部控制", "All controls") + " · " + session.game.displayTitle)
             .popover(isPresented: $state.expanded) { details }
         }
         .font(.caption).lineLimit(1)
@@ -58,6 +72,9 @@ struct SessionStrip: View {
     }
 
     private var visibleItems: [String] {
+        if preview {
+            return layout.items
+        }
         let estWidth = state.widthBucket * 24
         if estWidth >= 680 {
             return layout.items
@@ -83,10 +100,15 @@ struct SessionStrip: View {
     }
 
     private func line(_ ids: [String]) -> some View {
-        HStack(spacing: layout.compact ? 5 : 9) {
+        let rowContent = HStack(spacing: layout.compact ? 5 : 9) {
             ForEach(ids, id: \.self) { id in
-                if id == "gap" { Spacer(minLength: 0) }
-                else if id == "title" {
+                if id == "gap" {
+                    if preview {
+                        Spacer(minLength: 4)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                } else if id == "title" {
                     Button {
                         if session.isRunning {
                             appState.selectControlSession(session.id)
@@ -95,12 +117,23 @@ struct SessionStrip: View {
                         }
                     } label: {
                         Text(session.game.displayTitle).fontWeight(.semibold).truncationMode(.middle)
-                            .frame(minWidth: 60, idealWidth: 98, maxWidth: ids.contains("gap") ? 185 : .infinity, alignment: .leading)
+                            .frame(minWidth: preview ? 48 : 60, idealWidth: 98, maxWidth: ids.contains("gap") ? 185 : .infinity, alignment: .leading)
                     }.buttonStyle(.plain).help(session.game.displayTitle)
                 } else { field(id).fixedSize() }
             }
             if ids.isEmpty { Spacer(minLength: 0) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minWidth: preview ? nil : 0, maxWidth: .infinity, alignment: .leading)
+
+        return Group {
+            if preview {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    rowContent
+                }
+            } else {
+                rowContent
+            }
+        }
     }
 
     @ViewBuilder private func field(_ id: String) -> some View {
@@ -135,7 +168,7 @@ struct SessionStrip: View {
             case "speed":
                 if session.supportsLiveSpeed { GameSpeedPicker(appState: appState, session: session) }
             case "display":
-                if !session.game.usesNativeWineWindow { SessionDisplayButton(appState: appState, session: session, compact: layout.compact).frame(minWidth: layout.compact ? 56 : 73, alignment: .trailing) }
+                if !session.game.usesNativeWineWindow || preview { SessionDisplayButton(appState: appState, session: session, compact: layout.compact).frame(minWidth: layout.compact ? 56 : 73, alignment: .trailing) }
             default: EmptyView()
             }
         }

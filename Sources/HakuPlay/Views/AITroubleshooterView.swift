@@ -180,10 +180,13 @@ struct AITroubleshooterView: View {
                             ForEach(gameChoices) { choice in
                                 let active = activeGameChoice?.id == choice.id
                                 let suffix = gameChoiceSummarySuffix(choice)
-                                Button((active ? "✓  " : "    ") + "\(choice.title)\(suffix)") {
+                                Button {
                                     vm.selectedGameID = choice.id
                                     vm.selectedSessionID = nil
                                     vm.includeLog = true
+                                } label: {
+                                    if active { Label("\(choice.title)\(suffix)", systemImage: "checkmark") }
+                                    else { Text("\(choice.title)\(suffix)") }
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
                             }
@@ -221,6 +224,7 @@ struct AITroubleshooterView: View {
                     }
                     .buttonStyle(.plain)
                     .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                 }
 
                 // Row 2: Run Log Picker (scoped strictly to the chosen game)
@@ -236,18 +240,24 @@ struct AITroubleshooterView: View {
                             if !runs.isEmpty {
                                 ForEach(runs) { session in
                                     let active = vm.includeLog && selectedSession?.id == session.id
-                                    Button((active ? "✓  " : "    ") + runMenuLabel(for: session)) {
+                                    Button {
                                         vm.includeLog = true
                                         vm.selectedSessionID = session.id
+                                    } label: {
+                                        if active { Label(runMenuLabel(for: session), systemImage: "checkmark") }
+                                        else { Text(runMenuLabel(for: session)) }
                                     }
                                     .accessibilityAddTraits(active ? .isSelected : [])
                                 }
                                 Divider()
                             }
                             let configOnly = !vm.includeLog || runs.isEmpty
-                            Button((configOnly ? "✓  " : "    ") + t("仅凭当前配置排查（不附带历史日志）", "Config only (no run log attached)")) {
+                            Button {
                                 vm.includeLog = false
                                 vm.selectedSessionID = nil
+                            } label: {
+                                if configOnly { Label(t("仅凭当前配置排查（不附带历史日志）", "Config only (no run log attached)"), systemImage: "checkmark") }
+                                else { Text(t("仅凭当前配置排查（不附带历史日志）", "Config only (no run log attached)")) }
                             }
                             .accessibilityAddTraits(configOnly ? .isSelected : [])
                         } label: {
@@ -286,6 +296,7 @@ struct AITroubleshooterView: View {
                         }
                         .buttonStyle(.plain)
                         .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
 
                         if let s = selectedSession {
                             Button {
@@ -494,39 +505,17 @@ struct AITroubleshooterView: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 8) {
+            Picker("", selection: Binding(
+                get: { vm.selectedTemplate },
+                set: { vm.selectedTemplate = $0 }
+            )) {
                 ForEach(AIDiagnosticPromptTemplate.allCases) { template in
-                    let isSelected = vm.selectedTemplate == template
-                    Button {
-                        vm.selectedTemplate = template
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.caption)
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                            Image(systemName: template.systemImage)
-                                .font(.caption2)
-                            Text(template.shortTitle(lang))
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(isSelected ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .help(template.localizedSubtitle(lang))
+                    Text(template.shortTitle(lang)).tag(template)
                 }
-                Spacer()
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize(horizontal: true, vertical: false)
 
             Text(vm.selectedTemplate.localizedSubtitle(lang))
                 .font(.caption2)
@@ -598,7 +587,7 @@ struct AITroubleshooterView: View {
                     vm.patchPreview = nil
                     vm.showingPatchSheet = true
                 } label: {
-                    Label(t("粘贴 / 导入 AI 修复方案...", "Paste / Import AI Fix..."), systemImage: "square.and.arrow.down.fill")
+                    Label(t("粘贴 / 导入大模型修复方案...", "Paste / Import LLM Fix..."), systemImage: "square.and.arrow.down.fill")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -665,11 +654,11 @@ struct AITroubleshooterView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t("导入与审查 AI 修复方案 (playfolio-fix.json)", "Import & Review AI Fix Patch"))
+                    Text(t("导入与审查大模型修复方案 (playfolio-fix.json)", "Import & Review LLM Fix Patch"))
                         .font(.headline)
                     Text(t(
                         "可直接粘贴大模型完整回复（自动提取 ```json 代码块）。危险字段会被强制拦截并告警，应用后仍可按 ⌘Z 一键撤回。",
-                        "Paste a full AI reply (```json block auto-extracted). Unsafe fields are stripped with warnings. Undoable with ⌘Z."
+                        "Paste a full LLM reply (```json block auto-extracted). Unsafe fields are stripped with warnings. Undoable with ⌘Z."
                     ))
                     .font(.caption)
                     .foregroundStyle(.secondary)

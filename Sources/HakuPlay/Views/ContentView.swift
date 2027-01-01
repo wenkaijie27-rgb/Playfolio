@@ -75,7 +75,7 @@ struct ContentView: View {
 
                     sidebarRow(
                         section: .aiStudio,
-                        title: appState.t("AI 与翻译工作台", "AI & Translation"),
+                        title: appState.t("大模型与翻译工作台", "LLM & Translation"),
                         symbol: "sparkles",
                         badge: nil
                     )
@@ -364,7 +364,7 @@ struct ContentView: View {
         case .discover: return appState.t("发现 / 下载", "Discover")
         case .engine(let e): return e.displayName
         case .runtimes: return appState.t("运行时管理", "Runtime Manager")
-        case .aiStudio: return appState.t("AI 与翻译工作台", "AI & Translation")
+        case .aiStudio: return appState.t("大模型与翻译工作台", "LLM & Translation")
         }
     }
 
@@ -388,7 +388,7 @@ struct ContentView: View {
         case .aiStudio:
             return appState.t(
                 "侧边实时翻译、MTool 词典、大模型排障与原生汉化",
-                "Live translator, MTool dictionaries, AI diagnostics & localization"
+                "Live translator, MTool dictionaries, LLM diagnostics & localization"
             )
         }
     }

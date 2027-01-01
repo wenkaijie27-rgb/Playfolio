@@ -267,7 +267,6 @@ struct SettingsView: View {
         case .backupReset:
             groupedFormPane {
                 backupResetPaneContent
-                paneResetSection(for: .backupReset)
             }
         case .advancedRuntimes:
             centeredSettingsScrollPane {
@@ -643,7 +642,7 @@ struct SettingsView: View {
         let isAutoSize = appState.settings.popoverCustomWidth <= 0 && appState.settings.popoverCustomHeight <= 0
 
         return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(t("预设布局", "Presets"))
                         .font(.caption.weight(.semibold))
@@ -651,16 +650,62 @@ struct SettingsView: View {
                     Spacer()
                     InfoHintButton(
                         title: t("菜单栏与弹窗定制说明", "Menu Bar & Popover Guide"),
-                        message: t("拖拽右侧支持固定的组件到上方菜单栏预览即可常驻状态栏；在弹窗内拖拽卡片可换位，拖右下角弧柄可调整跨度；所有修改实时生效。", "Drag pinnable widgets onto the Menu Bar preview to pin them. Drag tiles inside the popover to reorder, or pull the corner arc to resize spans.")
+                        message: t("拖拽右侧支持固定的组件到上方菜单栏预览即可常驻状态栏；从菜单栏向下拖回弹窗预览即可放回弹窗；拖弹窗内卡片可换位，拖右下角弧柄可调整跨度；在真实菜单栏弹窗中点击「编辑」也可直接拖拽固定。", "Drag pinnable widgets onto the Menu Bar preview to pin them, or drag pinned chips down into the Popover preview to move them back. Drag tiles to reorder or pull the corner arc to resize spans.")
                     )
                 }
+
+                // Menu bar icon style & running count badge
+                HStack(spacing: 12) {
+                    Text(t("菜单栏图标", "Menu Bar Icon"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Picker("", selection: Binding(
+                        get: { appState.settings.menuBarIconStyle },
+                        set: { style in
+                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换菜单栏图标", titleEn: "Menu Bar Icon") {
+                                appState.settings.menuBarIconStyle = style
+                            }
+                            appState.notifyMenuBarPinsChanged()
+                        }
+                    )) {
+                        ForEach(HakuMenuBarIconStyle.allCases) { style in
+                            Text(style.localizedTitle(lang)).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Spacer(minLength: 4)
+
+                    HakuToggleSwitch(
+                        isOn: Binding(
+                            get: { appState.settings.showRunningCountInMenuBar },
+                            set: { show in
+                                appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换运行数量角标", titleEn: "Running Count Badge") {
+                                    appState.settings.showRunningCountInMenuBar = show
+                                }
+                                appState.notifyMenuBarPinsChanged()
+                            }
+                        ),
+                        isMini: true
+                    )
+                    Text(t("运行游戏时显示数量", "Show running count"))
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .id("section-menubar-icon")
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach(HakuPopoverLayoutPreset.allCases) { preset in
                         let selected = appState.settings.popoverWidgets == preset.widgets
                         Button {
                             withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
-                                appState.settings.popoverWidgets = preset.widgets
+                                appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "套用弹窗预设", titleEn: "Apply Popover Preset") {
+                                    appState.settings.popoverWidgets = preset.widgets
+                                }
                                 appState.syncPopoverStudioFromSettings(force: true)
                             }
                             appState.notifyPopoverLayoutChanged()
@@ -690,17 +735,17 @@ struct SettingsView: View {
                     }
                 }
 
-                HStack(spacing: 6) {
-                    Text(t("快捷尺寸：", "Size:"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-
-                    dimensionButton(title: t("纤细 320×500", "Slender 320×500"), w: 320, h: 500)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 6)], alignment: .leading, spacing: 6) {
+                    dimensionButton(title: t("迷你 260×300", "Mini 260×300"), w: 260, h: 300)
+                    dimensionButton(title: t("纤细 320×480", "Slender 320×480"), w: 320, h: 480)
                     dimensionButton(title: t("标准 384×520", "Standard 384×520"), w: 384, h: 520)
-                    dimensionButton(title: t("宽屏 520×560", "Wide 520×560"), w: 520, h: 560)
+                    dimensionButton(title: t("宽屏 540×620", "Wide 540×620"), w: 540, h: 620)
+                    dimensionButton(title: t("大屏 720×760", "Large 720×760"), w: 720, h: 760)
                     Button {
-                        appState.settings.popoverCustomWidth = 0
-                        appState.settings.popoverCustomHeight = 0
+                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "重置弹窗尺寸", titleEn: "Auto Popover Size") {
+                            appState.settings.popoverCustomWidth = 0
+                            appState.settings.popoverCustomHeight = 0
+                        }
                         appState.syncPopoverStudioFromSettings(force: true)
                         appState.notifyPopoverLayoutChanged()
                         noticeModel.flashNotice(t("已切回自动弹窗尺寸", "Reset to auto dimensions"))
@@ -711,7 +756,9 @@ struct SettingsView: View {
                                 .foregroundStyle(isAutoSize ? Color.accentColor : Color.secondary)
                             Text(t("自动尺寸", "Auto"))
                                 .font(.caption2.weight(isAutoSize ? .semibold : .regular))
+                                .lineLimit(1)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(isAutoSize ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.055), in: Capsule())
@@ -719,8 +766,59 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isAutoSize ? .isSelected : [])
                     .accessibilityValue(isAutoSize ? t("已选中", "Selected") : "")
+                }
 
-                    Spacer()
+                HStack(spacing: 16) {
+                    let currentW = appState.settings.popoverCustomWidth > 100 ? min(AppSettings.popoverMaxWidth, max(AppSettings.popoverMinWidth, appState.settings.popoverCustomWidth)) : 384
+                    let currentH = appState.settings.popoverCustomHeight > 100 ? min(AppSettings.popoverMaxHeight, max(AppSettings.popoverMinHeight, appState.settings.popoverCustomHeight)) : 520
+
+                    HStack(spacing: 8) {
+                        Text(t("宽度", "Width"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: Binding(
+                                get: { currentW },
+                                set: { w in
+                                    let snapped = w.rounded()
+                                    appState.recordSettingsChange(scope: .appearanceAndPopover, coalesceKey: "popoverWidth", titleZh: "调整弹窗宽度", titleEn: "Resize Popover Width") {
+                                        appState.settings.popoverCustomWidth = snapped
+                                    }
+                                    appState.syncPopoverStudioFromSettings(force: true)
+                                    appState.notifyPopoverLayoutChanged()
+                                }
+                            ),
+                            in: AppSettings.popoverMinWidth...AppSettings.popoverMaxWidth
+                        )
+                        Text("\(Int(currentW))px")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+
+                    HStack(spacing: 8) {
+                        Text(t("高度", "Height"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: Binding(
+                                get: { currentH },
+                                set: { h in
+                                    let snapped = h.rounded()
+                                    appState.recordSettingsChange(scope: .appearanceAndPopover, coalesceKey: "popoverHeight", titleZh: "调整弹窗高度", titleEn: "Resize Popover Height") {
+                                        appState.settings.popoverCustomHeight = snapped
+                                    }
+                                    appState.syncPopoverStudioFromSettings(force: true)
+                                    appState.notifyPopoverLayoutChanged()
+                                }
+                            ),
+                            in: AppSettings.popoverMinHeight...AppSettings.popoverMaxHeight
+                        )
+                        Text("\(Int(currentH))px")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
                 }
             }
             .padding(14)
@@ -738,15 +836,17 @@ struct SettingsView: View {
 
                     WYSIWYGResizablePopoverStage(
                         studioState: appState.popoverStudio,
-                        minWidth: 290,
-                        maxWidth: 620,
-                        minHeight: 320,
-                        maxHeight: 600,
+                        minWidth: AppSettings.popoverMinWidth,
+                        maxWidth: AppSettings.popoverMaxWidth,
+                        minHeight: AppSettings.popoverMinHeight,
+                        maxHeight: AppSettings.popoverMaxHeight,
                         availableWidth: max(200, stageWidth - 28),
                         lang: lang,
                         onCommitResize: { w, h in
-                            appState.settings.popoverCustomWidth = w
-                            appState.settings.popoverCustomHeight = h
+                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "调整弹窗尺寸", titleEn: "Resize Popover") {
+                                appState.settings.popoverCustomWidth = w
+                                appState.settings.popoverCustomHeight = h
+                            }
                             appState.notifyPopoverLayoutChanged()
                             noticeModel.flashNotice(t("已更新弹窗尺寸 \(Int(w))×\(Int(h))", "Saved size \(Int(w))×\(Int(h))"))
                         }
@@ -780,7 +880,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
 
                     VStack(spacing: 6) {
-                        ForEach(HakuPopoverWidgetID.allCases) { widget in
+                        ForEach(HakuPopoverWidgetID.activeLibraryCases) { widget in
                             libraryWidgetRow(widget)
                         }
                     }
@@ -806,8 +906,10 @@ struct SettingsView: View {
     private func dimensionButton(title: String, w: Double, h: Double) -> some View {
         let selected = abs(appState.settings.popoverCustomWidth - w) < 1 && abs(appState.settings.popoverCustomHeight - h) < 1
         return Button {
-            appState.settings.popoverCustomWidth = w
-            appState.settings.popoverCustomHeight = h
+            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换弹窗尺寸", titleEn: "Set Popover Size") {
+                appState.settings.popoverCustomWidth = w
+                appState.settings.popoverCustomHeight = h
+            }
             appState.syncPopoverStudioFromSettings(force: true)
             appState.notifyPopoverLayoutChanged()
             noticeModel.flashNotice(t("已切换尺寸 \(Int(w))×\(Int(h))", "Set size \(Int(w))×\(Int(h))"))
@@ -820,6 +922,7 @@ struct SettingsView: View {
                     .font(.caption2.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(selected ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.055), in: Capsule())
@@ -858,7 +961,9 @@ struct SettingsView: View {
             if let pinID = widget.menuBarPinID {
                 let isPinned = appState.settings.isPinnedToMenuBar(pinID)
                 Button {
-                    appState.settings.toggleMenuBarPin(pinID)
+                    appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: isPinned ? "取消固定菜单栏组件" : "固定组件到菜单栏", titleEn: isPinned ? "Unpin Menu Bar Item" : "Pin to Menu Bar") {
+                        appState.settings.toggleMenuBarPin(pinID)
+                    }
                     appState.notifyMenuBarPinsChanged()
                     noticeModel.flashNotice(
                         isPinned
@@ -915,11 +1020,16 @@ struct SettingsView: View {
                     guard studio.activeDragWidget != nil else { return }
                     let result = studio.endDragReturningPinCommit()
                     if let pinnedItems = result.pinnedItems, let targetPin = result.pinnedTarget {
-                        appState.settings.pinnedMenuBarItems = pinnedItems
+                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "固定组件到菜单栏", titleEn: "Pin to Menu Bar") {
+                            appState.settings.pinnedMenuBarItems = pinnedItems
+                        }
                         appState.notifyMenuBarPinsChanged()
                         noticeModel.flashNotice(t("已固定「\(targetPin.localizedTitle(lang))」", "Pinned \(targetPin.localizedTitle(lang))"))
                     } else {
-                        appState.settings.popoverWidgets = result.widgets
+                        let sanitized = AppSettings.sanitizedPopoverWidgets(result.widgets)
+                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "添加弹窗组件", titleEn: "Add Popover Widget") {
+                            appState.settings.popoverWidgets = sanitized
+                        }
                         appState.syncPopoverStudioFromSettings(force: true)
                         appState.notifyPopoverLayoutChanged()
                     }
@@ -953,17 +1063,24 @@ struct SettingsView: View {
                         .foregroundStyle(studio.isPointerInMenuBarStrip ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
                         .lineLimit(1)
                 } else {
-                    HStack(spacing: 4) {
-                        ForEach(displayedPins) { pin in
-                            simulatedMenuBarPinChip(pin)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(displayedPins) { pin in
+                                simulatedMenuBarPinChip(pin)
+                            }
                         }
                     }
                 }
 
                 HStack(spacing: 4) {
-                    Image(systemName: "gamecontroller.fill")
+                    Image(systemName: appState.settings.menuBarIconStyle.systemImage)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.accentColor)
+                    if appState.settings.showRunningCountInMenuBar {
+                        Text("1")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
                     Text("12:00")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -994,7 +1111,9 @@ struct SettingsView: View {
                     isOn: Binding(
                         get: { appState.settings.showTelemetryInMenuBarOnlyWhenGaming },
                         set: { newVal in
-                            appState.settings.showTelemetryInMenuBarOnlyWhenGaming = newVal
+                            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换性能指标显示时机", titleEn: "Telemetry Visibility") {
+                                appState.settings.showTelemetryInMenuBarOnlyWhenGaming = newVal
+                            }
                             appState.notifyMenuBarPinsChanged()
                         }
                     ),
@@ -1007,7 +1126,9 @@ struct SettingsView: View {
 
                 if !appState.settings.pinnedMenuBarItems.isEmpty {
                     Button(t("清空固定", "Clear Pins")) {
-                        appState.settings.pinnedMenuBarItems = []
+                        appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "清空菜单栏固定", titleEn: "Clear Menu Bar Pins") {
+                            appState.settings.pinnedMenuBarItems = []
+                        }
                         appState.notifyMenuBarPinsChanged()
                     }
                     .buttonStyle(.bordered)
@@ -1029,7 +1150,9 @@ struct SettingsView: View {
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .lineLimit(1)
             Button {
-                appState.settings.unpinFromMenuBar(pin)
+                appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "取消固定菜单栏组件", titleEn: "Unpin Menu Bar Item") {
+                    appState.settings.unpinFromMenuBar(pin)
+                }
                 appState.notifyMenuBarPinsChanged()
             } label: {
                 Image(systemName: "xmark")
@@ -1063,7 +1186,8 @@ struct SettingsView: View {
                         studio.beginPinDrag(
                             pin: pin,
                             location: val.location,
-                            currentPinnedItems: appState.settings.pinnedMenuBarItems
+                            currentPinnedItems: appState.settings.pinnedMenuBarItems,
+                            currentWidgets: appState.settings.popoverWidgets
                         )
                     } else {
                         studio.updatePinDrag(location: val.location)
@@ -1071,15 +1195,25 @@ struct SettingsView: View {
                 }
                 .onEnded { _ in
                     guard studio.activeDragPinID != nil else { return }
-                    let committed = studio.endPinDrag()
-                    appState.settings.pinnedMenuBarItems = committed
+                    let result = studio.endPinDragReturningCommit()
+                    appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: result.movedWidget != nil ? "移回弹窗" : "调整菜单栏固定", titleEn: result.movedWidget != nil ? "Move Pin to Popover" : "Update Menu Bar Pins") {
+                        appState.settings.pinnedMenuBarItems = result.pinnedItems
+                        if result.movedWidget != nil {
+                            appState.settings.popoverWidgets = AppSettings.sanitizedPopoverWidgets(result.widgets)
+                        }
+                    }
+                    appState.syncPopoverStudioFromSettings(force: true)
                     appState.notifyMenuBarPinsChanged()
+                    if let moved = result.movedWidget {
+                        appState.notifyPopoverLayoutChanged()
+                        noticeModel.flashNotice(t("已移回弹窗「\(moved.localizedTitle(lang))」", "Moved \(moved.localizedTitle(lang)) to Popover"))
+                    }
                 }
         )
     }
 
     private func toggleWidget(_ widget: HakuPopoverWidgetID) {
-        var list = appState.settings.popoverWidgets
+        var list = AppSettings.sanitizedPopoverWidgets(appState.settings.popoverWidgets)
         if list.contains(widget) {
             if list.count > 1 {
                 list.removeAll { $0 == widget }
@@ -1088,7 +1222,9 @@ struct SettingsView: View {
             list.append(widget)
         }
         withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-            appState.settings.popoverWidgets = list
+            appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换弹窗组件", titleEn: "Toggle Popover Widget") {
+                appState.settings.popoverWidgets = list
+            }
             appState.syncPopoverStudioFromSettings(force: true)
         }
         appState.notifyPopoverLayoutChanged()

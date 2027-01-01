@@ -35,109 +35,18 @@ struct RuntimeManagerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // LocalOCR-style Governance Summary & Action Bar
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text(appState.t("运行时治理中心", "Runtime Governance"))
-                            .font(.headline.weight(.semibold))
-
-                        Text("\(installedExternalCount) / \(totalExternalCount) \(appState.t("已安装", "Installed")) · \(RuntimeStorageManager.formatBytes(appState.totalManagedRuntimeBytes)) \(appState.t("已托管", "Managed"))")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-
-                        let updates = appState.updateChecker.availableUpdateCount
-                        if updates > 0 {
-                            Text("\(updates) \(appState.t("个可更新", "Update(s)"))")
-                                .font(.system(size: 10, weight: .bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.22), in: Capsule())
-                                .foregroundStyle(.orange)
-                        }
-                    }
-
-                    Text(appState.t("外置开源引擎统一安装至独立受管目录，并以独立子进程隔离运行。", "External GPL/LGPL engines install into an isolated managed directory and run as separate child processes."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-
-                    HStack(spacing: 8) {
-                        Text("\(PlayfolioBrand.name) \(appState.appUpdateManager.currentVersionBadge)")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.tertiary)
-
-                        switch appState.appUpdateManager.state {
-                        case .available(let release):
-                            Button("\(appState.t("发现新版", "Update Available")) v\(release.version.formatted)") {
-                                appState.openSettings(.updatesAndPermissions, scrollTo: "section-updates")
-                            }
-                            .buttonStyle(.link)
-                            .font(.caption2.weight(.semibold))
-                        case .readyToRestart(let release, _):
-                            Button(appState.t("重启升级 v\(release.version.formatted)", "Restart to v\(release.version.formatted)")) {
-                                appState.installAndRelaunchAppUpdate()
-                            }
-                            .buttonStyle(.link)
-                            .font(.caption2.weight(.semibold))
-                        default:
-                            EmptyView()
-                        }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    runtimeHeaderInfo
+                    Spacer(minLength: 8)
+                    runtimeHeaderButtons
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    runtimeHeaderInfo
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        runtimeHeaderButtons
                     }
                 }
-
-                Spacer(minLength: 8)
-
-                Button {
-                    Task { await appState.checkForRuntimeUpdates() }
-                } label: {
-                    if appState.updateChecker.isChecking {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini)
-                            Text(appState.t("检测中...", "Checking..."))
-                        }
-                    } else {
-                        Label(appState.t("检查更新", "Check Updates"), systemImage: "arrow.triangle.2.circlepath")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(appState.updateChecker.isChecking)
-
-                Button(appState.t("打开目录", "Open Folder")) {
-                    appState.openRuntimesFolder()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button(appState.t("更改存储位置...", "Move Storage...")) {
-                    let panel = NSOpenPanel()
-                    panel.title = appState.t("选择受管运行时存储目录（支持外置硬盘）", "Choose Managed Runtimes Folder (External Drives Supported)")
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.allowsMultipleSelection = false
-                    panel.canCreateDirectories = true
-                    FilePanelPresenter.presentOpen(panel) { response, urls in
-                        guard response == .OK, let dest = urls.first else { return }
-                        Task { @MainActor in
-                            await appState.relocateManagedRuntimesStorage(to: dest, moveExisting: false)
-                        }
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(appState.isRelocatingRuntimes)
-
-                Button(appState.t("安装日志", "Install Log")) {
-                    appState.openInstallLog()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button(appState.t("重新扫描", "Rescan")) {
-                    Task { await appState.refreshRuntimes(forceRecalculateSizes: true) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
@@ -225,6 +134,114 @@ struct RuntimeManagerView: View {
             if let target = dialogModel.pendingTarget {
                 Text(appState.t("将清理「\(target.descriptor.name)」受管副本并释放 \(RuntimeStorageManager.formatBytes(target.diskSizeBytes))，不会影响任何游戏与存档。", "This removes the managed copy of \(target.descriptor.name) and reclaims \(RuntimeStorageManager.formatBytes(target.diskSizeBytes)). Game files and saves are untouched."))
             }
+        }
+    }
+
+    private var runtimeHeaderInfo: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(appState.t("运行时治理中心", "Runtime Governance"))
+                    .font(.headline.weight(.semibold))
+
+                Text("\(installedExternalCount) / \(totalExternalCount) \(appState.t("已安装", "Installed")) · \(RuntimeStorageManager.formatBytes(appState.totalManagedRuntimeBytes)) \(appState.t("已托管", "Managed"))")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                let updates = appState.updateChecker.availableUpdateCount
+                if updates > 0 {
+                    Text("\(updates) \(appState.t("个可更新", "Update(s)"))")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.22), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            Text(appState.t("外置开源引擎统一安装至独立受管目录，并以独立子进程隔离运行。", "External GPL/LGPL engines install into an isolated managed directory and run as separate child processes."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+
+            HStack(spacing: 8) {
+                Text("\(PlayfolioBrand.name) \(appState.appUpdateManager.currentVersionBadge)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+
+                switch appState.appUpdateManager.state {
+                case .available(let release):
+                    Button("\(appState.t("发现新版", "Update Available")) v\(release.version.formatted)") {
+                        appState.openSettings(.updatesAndPermissions, scrollTo: "section-updates")
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2.weight(.semibold))
+                case .readyToRestart(let release, _):
+                    Button(appState.t("重启升级 v\(release.version.formatted)", "Restart to v\(release.version.formatted)")) {
+                        appState.installAndRelaunchAppUpdate()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2.weight(.semibold))
+                default:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private var runtimeHeaderButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                Task { await appState.checkForRuntimeUpdates() }
+            } label: {
+                if appState.updateChecker.isChecking {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(appState.t("检测中...", "Checking..."))
+                    }
+                } else {
+                    Label(appState.t("检查更新", "Check Updates"), systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(appState.updateChecker.isChecking)
+
+            Button(appState.t("打开目录", "Open Folder")) {
+                appState.openRuntimesFolder()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button(appState.t("更改存储位置...", "Move Storage...")) {
+                let panel = NSOpenPanel()
+                panel.title = appState.t("选择受管运行时存储目录（支持外置硬盘）", "Choose Managed Runtimes Folder (External Drives Supported)")
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.allowsMultipleSelection = false
+                panel.canCreateDirectories = true
+                FilePanelPresenter.presentOpen(panel) { response, urls in
+                    guard response == .OK, let dest = urls.first else { return }
+                    Task { @MainActor in
+                        await appState.relocateManagedRuntimesStorage(to: dest, moveExisting: false)
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(appState.isRelocatingRuntimes)
+
+            Button(appState.t("安装日志", "Install Log")) {
+                appState.openInstallLog()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button(appState.t("重新扫描", "Rescan")) {
+                Task { await appState.refreshRuntimes(forceRecalculateSizes: true) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 }

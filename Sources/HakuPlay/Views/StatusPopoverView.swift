@@ -17,6 +17,8 @@ struct StatusPopoverView: View {
     @Bindable var appState: AppState
     let isEditMode: Bool
     let studioState: PopoverStudioState?
+    let isLiveSystemPopover: Bool
+    let onToggleLiveEditMode: (() -> Void)?
     let closePopover: () -> Void
     let closePopoverImmediately: () -> Void
 
@@ -27,12 +29,16 @@ struct StatusPopoverView: View {
         appState: AppState,
         isEditMode: Bool = false,
         studioState: PopoverStudioState? = nil,
+        isLiveSystemPopover: Bool = false,
+        onToggleLiveEditMode: (() -> Void)? = nil,
         closePopover: @escaping () -> Void = {},
         closePopoverImmediately: @escaping () -> Void = {}
     ) {
         self.appState = appState
         self.isEditMode = isEditMode
         self.studioState = studioState
+        self.isLiveSystemPopover = isLiveSystemPopover
+        self.onToggleLiveEditMode = onToggleLiveEditMode
         self.closePopover = closePopover
         self.closePopoverImmediately = closePopoverImmediately
     }
@@ -82,21 +88,21 @@ struct StatusPopoverView: View {
         if colorScheme == .light {
             return .white
         }
-        return (tint == .cyan || tint == .green || tint == .orange || tint == .accentColor) ? .black : .white
+        // Only switch to black text on explicitly bright tints; system accent color may be dark (e.g. blue/purple/graphite).
+        return (tint == .yellow || tint == .cyan || tint == .green || tint == .orange) ? .black : .white
     }
 
     private func activeTileSubtitleForeground(for tint: Color) -> Color {
-        activeTileForeground(for: tint).opacity(0.80)
+        activeTileForeground(for: tint).opacity(0.82)
     }
 
     private var displayedWidgets: [HakuPopoverWidgetID] {
         if isEditMode, let studioState {
-            if studioState.activeDragWidget != nil || !studioState.liveWidgets.isEmpty {
-                return studioState.liveWidgets
+            if studioState.activeDragWidget != nil || studioState.activeDragPinID != nil || !studioState.liveWidgets.isEmpty {
+                return AppSettings.sanitizedPopoverWidgets(studioState.liveWidgets)
             }
         }
-        let configured = appState.settings.popoverWidgets
-        return configured.isEmpty ? HakuPopoverLayoutPreset.fullLauncher.widgets : configured
+        return AppSettings.sanitizedPopoverWidgets(appState.settings.popoverWidgets)
     }
 
     private func resolvedSpan(for widget: HakuPopoverWidgetID) -> HakuPopoverWidgetSpan {
@@ -194,6 +200,12 @@ struct StatusPopoverView: View {
                     }
                 }
             }
+            .coordinateSpace(name: PopoverStudioCoordinateSpace.name)
+            .overlay {
+                if isLiveSystemPopover, isEditMode, let studioState {
+                    PopoverStudioFloatingDragCard(studioState: studioState, lang: lang)
+                }
+            }
         }
         .preferredColorScheme(appState.settings.appAppearanceMode.colorScheme)
     }
@@ -236,6 +248,19 @@ struct StatusPopoverView: View {
             .overlay(Capsule().strokeBorder(glassTileBorder(accent: runningCount > 0 ? .green : .blue), lineWidth: 0.7))
             .glassEffect(.clear, in: Capsule())
             .help(t("点击顶部菜单栏图标可随时唤回主库窗口", "Click the Menu Bar icon anytime to reopen the main window"))
+
+            if isLiveSystemPopover, let onToggleLiveEditMode {
+                HakuHoverGlassPillButton(
+                    title: isEditMode ? t("完成", "Done") : t("编辑", "Edit"),
+                    systemImage: isEditMode ? "checkmark" : "square.and.pencil",
+                    compact: true
+                ) {
+                    onToggleLiveEditMode()
+                }
+                .help(isEditMode
+                    ? t("退出编辑并保存当前布局", "Finish editing layout")
+                    : t("直接拖拽卡片排序/缩放，或向上拖到菜单栏固定", "Reorder/resize tiles directly, or drag upward to pin to Menu Bar"))
+            }
 
             if !isEditMode {
                 HakuHoverGlassPillButton(
@@ -318,25 +343,33 @@ struct StatusPopoverView: View {
             studioState: studioState,
             currentWidgetsProvider: { displayedWidgets },
             onCommitSpan: { finalSpan in
-                appState.settings.setSpan(finalSpan, for: widget)
+                appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "调整组件大小", titleEn: "Resize Widget") {
+                    appState.settings.setSpan(finalSpan, for: widget)
+                }
                 appState.notifyPopoverLayoutChanged()
             },
             onRemove: {
-                var next = appState.settings.popoverWidgets
-                if next.count > 1 {
-                    next.removeAll { $0 == widget }
-                    appState.settings.popoverWidgets = next
+                let next = appState.settings.popoverWidgets.filter { $0 != widget }
+                if !next.isEmpty {
+                    appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "移除弹窗组件", titleEn: "Remove Widget") {
+                        appState.settings.popoverWidgets = next
+                    }
                     appState.syncPopoverStudioFromSettings(force: true)
                     appState.notifyPopoverLayoutChanged()
                 }
             },
             onCommitWidgets: { committed in
-                appState.settings.popoverWidgets = committed
+                let sanitized = AppSettings.sanitizedPopoverWidgets(committed)
+                appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "调整弹窗布局", titleEn: "Reorder Widgets") {
+                    appState.settings.popoverWidgets = sanitized
+                }
                 appState.syncPopoverStudioFromSettings(force: true)
                 appState.notifyPopoverLayoutChanged()
             },
             onCommitPinnedMenuBar: { committedPins, _ in
-                appState.settings.pinnedMenuBarItems = committedPins
+                appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "固定到菜单栏", titleEn: "Pin to Menu Bar") {
+                    appState.settings.pinnedMenuBarItems = committedPins
+                }
                 appState.notifyMenuBarPinsChanged()
             }
         ) {
@@ -717,6 +750,7 @@ struct StatusPopoverView: View {
                         }
                     }
                     .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(t("切换快捷控制栏目标游戏", "Switch target game"))
                 } else {
@@ -847,23 +881,14 @@ struct StatusPopoverView: View {
         let external = appState.resolvedRuntimes.filter { !$0.descriptor.isBuiltIn }
         let installed = external.filter(\.isAvailable).count
         let updates = appState.updateChecker.availableUpdateCount
-        return AppleTVParallaxButton(
-            id: "popover.tile.runtimeHealth",
-            store: appState.parallaxStore,
-            maxTiltDegrees: 6.0,
-            maxOffset: 4.5,
-            cornerRadius: 15,
-            accentGlow: updates > 0 ? .orange : .teal,
-            isEnabled: !isEditMode
-        ) {
+        return Button {
             closePopoverImmediately()
             appState.showMainWindow(section: .runtimes)
-        } content: { parallax, hovered in
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: "cpu")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.teal)
-                    .offset(x: parallax.width * 0.7, y: parallax.height * 0.7)
                 Text(span.cols < 4
                     ? "\(installed)/\(external.count)"
                     : "\(t("运行时", "Runtimes")): \(installed)/\(external.count) · \(RuntimeStorageManager.formatBytes(appState.totalManagedRuntimeBytes))")
@@ -886,12 +911,13 @@ struct StatusPopoverView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(glassTileFill(hovered: hovered), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .background(glassTileFill(hovered: false), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .strokeBorder(glassTileBorder(), lineWidth: 0.8)
             )
         }
+        .buttonStyle(.plain)
     }
 
     private func telemetryOverviewWidget(span: HakuPopoverWidgetSpan) -> some View {

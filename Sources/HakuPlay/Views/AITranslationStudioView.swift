@@ -92,7 +92,7 @@ struct AITranslationStudioView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 460)
+                .fixedSize(horizontal: true, vertical: false)
 
                 Spacer(minLength: 8)
 
@@ -738,11 +738,14 @@ struct AITranslationStudioView: View {
                         Menu {
                             ForEach(appState.games) { game in
                                 let active = selectedGame?.id == game.id
-                                Button((active ? "✓  " : "    ") + "\(game.displayTitle) (\(game.engine.shortBadge))") {
+                                Button {
                                     if locModel.selectedGameID != game.id {
                                         locModel.selectedGameID = game.id
                                         locModel.clearForSelectionChange()
                                     }
+                                } label: {
+                                    if active { Label("\(game.displayTitle) (\(game.engine.shortBadge))", systemImage: "checkmark") }
+                                    else { Text("\(game.displayTitle) (\(game.engine.shortBadge))") }
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
                             }
@@ -764,11 +767,14 @@ struct AITranslationStudioView: View {
                         Menu {
                             ForEach(TranslationLanguageCode.targetCases) { code in
                                 let active = locModel.targetLanguage == code
-                                Button((active ? "✓  " : "    ") + code.localizedName(lang)) {
+                                Button {
                                     if locModel.targetLanguage != code {
                                         locModel.targetLanguage = code
                                         locModel.clearForSelectionChange()
                                     }
+                                } label: {
+                                    if active { Label(code.localizedName(lang), systemImage: "checkmark") }
+                                    else { Text(code.localizedName(lang)) }
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
                             }

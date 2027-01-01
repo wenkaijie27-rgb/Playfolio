@@ -299,12 +299,20 @@ struct GameInspectorSheet: View {
                         }
                         HStack(spacing: 6) {
                             ForEach([0.5, 1.0, 1.2, 1.5, 2.0, 3.0], id: \.self) { mult in
-                                Button(mult == 1.0 ? "1.0x" : String(format: "%.1fx", mult)) {
+                                let selected = abs(perGameSpeedBinding.wrappedValue - mult) < 0.05
+                                Button {
                                     model.draft.defaultSpeed = mult
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 9))
+                                        Text(mult == 1.0 ? "1.0x" : String(format: "%.1fx", mult))
+                                    }
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
-                                .tint(abs(perGameSpeedBinding.wrappedValue - mult) < 0.05 ? Color.accentColor : .primary)
+                                .tint(selected ? Color.accentColor : .primary)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                             Spacer()
                             if model.draft.defaultSpeed != nil {

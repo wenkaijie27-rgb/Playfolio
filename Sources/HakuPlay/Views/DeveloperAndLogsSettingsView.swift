@@ -172,7 +172,7 @@ struct DeveloperAndLogsSettingsView: View {
             } label: {
                 SettingRowLabel(
                     t("启用本地 MCP 服务（默认关闭）", "Enable Local MCP Server (Opt-In)"),
-                    hint: t("仅监听 127.0.0.1，强制 Bearer Token 鉴权与 Host 校验。AI Agent 可读取诊断并提交待审提案，绝不会静默修改任何设置。", "Binds strictly to 127.0.0.1 with Bearer token & Host check. Read-only tools + proposal approval queue only.")
+                    hint: t("仅监听 127.0.0.1，强制 Bearer Token 鉴权与 Host 校验。大模型 Agent 可读取诊断并提交待审提案，绝不会静默修改任何设置。", "Binds strictly to 127.0.0.1 with Bearer token & Host check. Read-only tools + proposal approval queue only.")
                 )
             }
             .id("section-local-mcp")
@@ -262,7 +262,7 @@ struct DeveloperAndLogsSettingsView: View {
             HStack(spacing: 8) {
                 SettingRowLabel(
                     t("本机源码仓库（可选）", "Local Source Repo (Optional)"),
-                    hint: t("配置后，「本机 Agent 排查」Prompt 会附带该路径以便 AI 直接读取本地源码；留空则使用 commit 固定 GitHub 链接。", "When set, the Local Agent prompt references this path; otherwise uses commit-pinned GitHub links.")
+                    hint: t("配置后，「本机 Agent 排查」Prompt 会附带该路径以便大模型直接读取本地源码；留空则使用 commit 固定 GitHub 链接。", "When set, the Local Agent prompt references this path; otherwise uses commit-pinned GitHub links.")
                 )
                 Spacer()
                 Text(appState.settings.localSourceRepoPath.isEmpty
@@ -334,7 +334,7 @@ struct DeveloperAndLogsSettingsView: View {
                 Button {
                     appState.openAIStudio(.diagnosticsLLM)
                 } label: {
-                    Label(t("打开「AI 排障助手」↗", "Open AI Troubleshooter ↗"), systemImage: "wand.and.stars")
+                    Label(t("打开「大模型排障助手」↗", "Open LLM Troubleshooter ↗"), systemImage: "wand.and.stars")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

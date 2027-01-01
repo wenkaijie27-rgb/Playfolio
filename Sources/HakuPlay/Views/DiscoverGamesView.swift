@@ -41,7 +41,7 @@ struct DiscoverGamesView: View {
                         Text(t("已启用的网页直达站（点击前往浏览免费作品，下载后拖入即可运行）", "Enabled Free Game Portals (Browse, Download, Drop onto \(PlayfolioBrand.name))"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10)], alignment: .leading, spacing: 10) {
                             ForEach(enabledPortals) { portal in
                                 if let url = portal.url {
                                     Link(destination: url) {

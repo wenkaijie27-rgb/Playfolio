@@ -7,6 +7,22 @@ import Observation
 public final class AppSettings {
     private static let defaultsKey = "HakuPlay.AppSettings.v1"
 
+    public static let popoverMinWidth: Double = 240
+    public static let popoverMaxWidth: Double = 820
+    public static let popoverMinHeight: Double = 220
+    public static let popoverMaxHeight: Double = 900
+
+    public static func sanitizedPopoverWidgets(_ widgets: [HakuPopoverWidgetID]) -> [HakuPopoverWidgetID] {
+        var seen: Set<HakuPopoverWidgetID> = []
+        var cleaned: [HakuPopoverWidgetID] = []
+        for widget in widgets where !widget.isDeprecatedInStudio {
+            if seen.insert(widget).inserted {
+                cleaned.append(widget)
+            }
+        }
+        return cleaned.isEmpty ? HakuPopoverLayoutPreset.fullLauncher.widgets : cleaned
+    }
+
     private struct StoragePayload: Codable {
         var appLanguage: AppLanguage = .system
         var appAppearanceMode: AppAppearanceMode = .system
@@ -42,6 +58,8 @@ public final class AppSettings {
         var popoverCustomHeight: Double = 0
         var pinnedMenuBarItems: [HakuMenuBarPinID] = []
         var showTelemetryInMenuBarOnlyWhenGaming: Bool = true
+        var menuBarIconStyle: HakuMenuBarIconStyle = .appLogo
+        var showRunningCountInMenuBar: Bool = true
         var catalogSources: [GameCatalogSource] = GameSourceCatalog.defaultPresets()
         var communityFeeds: [CommunityFeedSource] = []
         var runtimeDefaults: GlobalRuntimeDefaults = GlobalRuntimeDefaults()
@@ -91,6 +109,8 @@ public final class AppSettings {
             popoverCustomHeight = try c.decodeIfPresent(Double.self, forKey: .popoverCustomHeight) ?? 0
             pinnedMenuBarItems = try c.decodeIfPresent([HakuMenuBarPinID].self, forKey: .pinnedMenuBarItems) ?? []
             showTelemetryInMenuBarOnlyWhenGaming = try c.decodeIfPresent(Bool.self, forKey: .showTelemetryInMenuBarOnlyWhenGaming) ?? true
+            menuBarIconStyle = try c.decodeIfPresent(HakuMenuBarIconStyle.self, forKey: .menuBarIconStyle) ?? .appLogo
+            showRunningCountInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showRunningCountInMenuBar) ?? true
             catalogSources = try c.decodeIfPresent([GameCatalogSource].self, forKey: .catalogSources) ?? GameSourceCatalog.defaultPresets()
             communityFeeds = try c.decodeIfPresent([CommunityFeedSource].self, forKey: .communityFeeds) ?? []
             runtimeDefaults = try c.decodeIfPresent(GlobalRuntimeDefaults.self, forKey: .runtimeDefaults) ?? GlobalRuntimeDefaults()
@@ -260,6 +280,14 @@ public final class AppSettings {
         didSet { storedPayload.showTelemetryInMenuBarOnlyWhenGaming = showTelemetryInMenuBarOnlyWhenGaming; persistPayload() }
     }
 
+    public var menuBarIconStyle: HakuMenuBarIconStyle {
+        didSet { storedPayload.menuBarIconStyle = menuBarIconStyle; persistPayload() }
+    }
+
+    public var showRunningCountInMenuBar: Bool {
+        didSet { storedPayload.showRunningCountInMenuBar = showRunningCountInMenuBar; persistPayload() }
+    }
+
     public var catalogSources: [GameCatalogSource] {
         didSet { storedPayload.catalogSources = catalogSources; persistPayload() }
     }
@@ -338,7 +366,7 @@ public final class AppSettings {
         var normalizedPayload = decodedPayload
         normalizedPayload.defaultGameSpeed = Self.clampSpeed(decodedPayload.defaultGameSpeed)
         normalizedPayload.defaultGameVolume = Self.clampVolume(decodedPayload.defaultGameVolume)
-        normalizedPayload.popoverWidgets = decodedPayload.popoverWidgets.isEmpty ? HakuPopoverLayoutPreset.fullLauncher.widgets : decodedPayload.popoverWidgets
+        normalizedPayload.popoverWidgets = Self.sanitizedPopoverWidgets(decodedPayload.popoverWidgets)
         normalizedPayload.catalogSources = Self.mergePresets(with: decodedPayload.catalogSources)
         normalizedPayload.diagnosticLogMaxSessionsPerGame = min(100, max(1, decodedPayload.diagnosticLogMaxSessionsPerGame))
         normalizedPayload.diagnosticLogMaxAgeDays = min(365, max(1, decodedPayload.diagnosticLogMaxAgeDays))
@@ -380,6 +408,8 @@ public final class AppSettings {
         self.popoverCustomHeight = normalizedPayload.popoverCustomHeight
         self.pinnedMenuBarItems = normalizedPayload.pinnedMenuBarItems
         self.showTelemetryInMenuBarOnlyWhenGaming = normalizedPayload.showTelemetryInMenuBarOnlyWhenGaming
+        self.menuBarIconStyle = normalizedPayload.menuBarIconStyle
+        self.showRunningCountInMenuBar = normalizedPayload.showRunningCountInMenuBar
         self.catalogSources = normalizedPayload.catalogSources
         self.communityFeeds = normalizedPayload.communityFeeds
         self.runtimeDefaults = normalizedPayload.runtimeDefaults
@@ -454,8 +484,8 @@ public final class AppSettings {
     }
 
     public func effectivePopoverSize() -> CGSize {
-        let w = popoverCustomWidth > 100 ? min(640, max(290, popoverCustomWidth)) : 384
-        let h = popoverCustomHeight > 100 ? min(720, max(320, popoverCustomHeight)) : 520
+        let w = popoverCustomWidth > 100 ? min(Self.popoverMaxWidth, max(Self.popoverMinWidth, popoverCustomWidth)) : 384
+        let h = popoverCustomHeight > 100 ? min(Self.popoverMaxHeight, max(Self.popoverMinHeight, popoverCustomHeight)) : 520
         return CGSize(width: w, height: h)
     }
 
@@ -498,6 +528,8 @@ public final class AppSettings {
         resetPopoverLayout()
         pinnedMenuBarItems = []
         showTelemetryInMenuBarOnlyWhenGaming = true
+        menuBarIconStyle = .appLogo
+        showRunningCountInMenuBar = true
         flushPersistence()
     }
 
@@ -545,6 +577,8 @@ public final class AppSettings {
         resetPopoverLayout()
         pinnedMenuBarItems = []
         showTelemetryInMenuBarOnlyWhenGaming = true
+        menuBarIconStyle = .appLogo
+        showRunningCountInMenuBar = true
         flushPersistence()
     }
 

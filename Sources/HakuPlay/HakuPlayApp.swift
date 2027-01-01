@@ -386,7 +386,7 @@ struct PlayfolioApp: App {
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
-                Button(t("AI 与翻译工作台", "AI & Translation")) {
+                Button(t("大模型与翻译工作台", "LLM & Translation")) {
                     appState.showMainWindow(section: .aiStudio)
                 }
                 .keyboardShortcut("5", modifiers: [.command])
@@ -422,7 +422,7 @@ struct PlayfolioApp: App {
                     appState.openAIStudio(.nativeLocalization)
                 }
 
-                Button(t("AI 排障助手...", "AI Troubleshooter...")) {
+                Button(t("大模型排障助手...", "LLM Troubleshooter...")) {
                     appState.openAITroubleshooter()
                 }
 
@@ -465,7 +465,7 @@ struct PlayfolioApp: App {
                     appState.showMainWindow()
                 }
 
-                Button(t("AI 排障助手...", "AI Troubleshooter...")) {
+                Button(t("大模型排障助手...", "LLM Troubleshooter...")) {
                     appState.openAITroubleshooter()
                 }
 

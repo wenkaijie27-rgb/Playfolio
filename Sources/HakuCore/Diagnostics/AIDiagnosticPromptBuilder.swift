@@ -12,7 +12,7 @@ public enum AIDiagnosticPromptTemplate: String, CaseIterable, Identifiable, Send
         case .guideMe:
             return L10n.t("引导我逐步排障 (ChatGPT / Gemini / Claude)", "Guide Me Step-by-Step (Web LLMs)", lang)
         case .localAgent:
-            return L10n.t("本机 AI Agent 深度排查 (Antigravity / Codex / Claude Code)", "Local AI Agent (Antigravity / Codex / Claude Code)", lang)
+            return L10n.t("本机大模型 Agent 深度排查 (Antigravity / Codex / Claude Code)", "Local LLM Agent (Antigravity / Codex / Claude Code)", lang)
         case .githubIssue:
             return L10n.t("源码级 Bug 报告 (GitHub Issue)", "Source-Level Bug Report (GitHub Issue)", lang)
         }
@@ -550,7 +550,7 @@ public enum AIDiagnosticPromptBuilder {
         ## 输出要求
         1. **先直接回应我反馈的问题现象**：用 2–3 句话说明最可能的根因（区分是游戏自身缺文件/插件、运行库兼容问题，还是 Playfolio 宿主问题）。
         2. 给出按优先级排序的操作步骤（先做可逆、风险最低的调整）。
-        3. 如果可以通过修改安全配置解决，请在回复末尾额外附带一个可直接粘贴到 Playfolio「主窗口 → AI 与翻译工作台 → AI 排障助手 → 粘贴 / 导入 AI 修复方案」中的 `playfolio-fix.json` 代码块（`schemaVersion` 必须为 `1`，**禁止**包含 `dllOverrides`、`customArguments`、`executablePath`、`customUserScript` 或任何 shell 命令）：
+        3. 如果可以通过修改安全配置解决，请在回复末尾额外附带一个可直接粘贴到 Playfolio「主窗口 → 大模型与翻译工作台 → 大模型排障助手 → 粘贴 / 导入大模型修复方案」中的 `playfolio-fix.json` 代码块（`schemaVersion` 必须为 `1`，**禁止**包含 `dllOverrides`、`customArguments`、`executablePath`、`customUserScript` 或任何 shell 命令）：
 
         ```json
         {

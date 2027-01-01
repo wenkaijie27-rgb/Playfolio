@@ -24,7 +24,7 @@ public enum AIStudioTab: String, CaseIterable, Identifiable, Sendable {
     public func localizedTitle(_ lang: AppLanguage) -> String {
         switch self {
         case .liveTranslation: L10n.t("实时翻译与词典", "Live Translation & MTool", lang)
-        case .diagnosticsLLM: L10n.t("AI 排障助手", "AI Troubleshooter", lang)
+        case .diagnosticsLLM: L10n.t("大模型排障助手", "LLM Troubleshooter", lang)
         case .nativeLocalization: L10n.t("原生游戏汉化", "Native Localization", lang)
         }
     }
@@ -234,7 +234,6 @@ public final class AppState {
     public var translationAvailabilityRefreshTick: Int = 0
 
     public let parallaxStore = ParallaxHoverStore()
-    public let appearancePreviewParallax = ParallaxHoverStore()
 
     public var translationSettings: TranslationSettings {
         didSet {
@@ -350,7 +349,7 @@ public final class AppState {
             self.translationSettings = TranslationSettings()
         }
         self.parallaxStore.hoverStyle = settings.buttonHoverStyle
-        self.appearancePreviewParallax.hoverStyle = settings.buttonHoverStyle
+        self.parallaxStore.hoverStyle = settings.buttonHoverStyle
         self.telemetryMonitor.onTelemetryUpdated = { [weak self] in
             self?.onMenuBarPinsChanged?()
         }
@@ -487,7 +486,6 @@ public final class AppState {
     public func applyAppearanceAndHoverStyle() {
         AppearanceManager.apply(settings.appAppearanceMode)
         parallaxStore.hoverStyle = settings.buttonHoverStyle
-        appearancePreviewParallax.hoverStyle = settings.buttonHoverStyle
         ocrController?.updateAppearance(settings.appAppearanceMode.nsAppearance)
         onAppearanceChanged?()
     }
@@ -2480,8 +2478,8 @@ public final class AppState {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(result.prompt, forType: .string)
         let msg = t(
-            "已复制 AI 排障 Prompt（~\(result.estimatedTokens) tokens · 已脱敏）",
-            "Copied AI diagnostic prompt (~\(result.estimatedTokens) tokens · redacted)"
+            "已复制大模型排障 Prompt（~\(result.estimatedTokens) tokens · 已脱敏）",
+            "Copied LLM diagnostic prompt (~\(result.estimatedTokens) tokens · redacted)"
         )
         if isSettingsWindowVisible {
             flashSettingsNotice(msg)
@@ -2567,7 +2565,7 @@ public final class AppState {
         }
         let oldGame = games[idx]
         let updatedGame = AIFixPatchCodec.apply(preview: preview, to: oldGame)
-        createAutoCheckpoint(reason: "应用 AI 修复方案前 (\(oldGame.displayTitle))")
+        createAutoCheckpoint(reason: "应用大模型修复方案前 (\(oldGame.displayTitle))")
         let before = AppConfigurationState(
             settings: settings.makeSnapshot(),
             translation: translationSettings,
@@ -2582,8 +2580,8 @@ public final class AppState {
         )
         configUndoManager.record(
             scope: .advancedRuntime,
-            titleZh: "应用 AI 修复「\(oldGame.displayTitle)」(\(preview.diffs.count) 项)",
-            titleEn: "Apply AI fix to \"\(oldGame.displayTitle)\" (\(preview.diffs.count) changes)",
+            titleZh: "应用大模型修复「\(oldGame.displayTitle)」(\(preview.diffs.count) 项)",
+            titleEn: "Apply LLM fix to \"\(oldGame.displayTitle)\" (\(preview.diffs.count) changes)",
             before: before,
             after: after
         )

@@ -306,6 +306,7 @@ struct GameSpeedPicker: View {
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel(appState.t("游戏速度", "Game speed"))
         .accessibilityValue("\(session.speedMultiplier.formatted(.number.precision(.fractionLength(0...2))))×")

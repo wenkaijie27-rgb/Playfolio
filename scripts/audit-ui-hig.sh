@@ -134,7 +134,80 @@ else
     warn "ictool not installed; skipped dark-mode icon render contrast check"
 fi
 
-# 10. git diff --check
+# 10. Zero double-chevron borderless menus (manual chevron without .menuIndicator(.hidden))
+DOUBLE_CHEVRON=$(python3 - <<'PY'
+from pathlib import Path
+import re
+
+bad = []
+for p in Path("Sources").rglob("*.swift"):
+    lines = p.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        if ".menuStyle(.borderlessButton)" in line:
+            window_before = "\n".join(lines[max(0, i-16):i])
+            window_after = "\n".join(lines[i:min(len(lines), i+4)])
+            has_manual_chevron = bool(re.search(r'chevron\.(down|up\.chevron\.down)', window_before))
+            has_hidden = ".menuIndicator(.hidden)" in window_after
+            if has_manual_chevron and not has_hidden:
+                bad.append(f"{p}:{i+1}: manual chevron inside borderless menu missing .menuIndicator(.hidden)")
+print("\n".join(bad))
+PY
+)
+if [[ -z "$DOUBLE_CHEVRON" ]]; then pass "Zero unhidden double-chevron borderless menus"; else fail "Double-chevron borderless menu found" "$DOUBLE_CHEVRON"; fi
+
+# 11. Strict Apple TV 3D tilt scoping
+PARALLAX_BAD=$(python3 - <<'PY'
+from pathlib import Path
+
+bad = []
+allowed_btn = {
+    Path("Sources/HakuPlay/UI/ParallaxSurface.swift"),
+    Path("Sources/HakuPlay/Views/StatusPopoverView.swift"),
+}
+for p in Path("Sources").rglob("*.swift"):
+    text = p.read_text(encoding="utf-8")
+    if "AppleTVParallaxSurface" in text:
+        bad.append(f"{p}: AppleTVParallaxSurface must remain removed")
+    if "AppleTVParallaxButton" in text and p not in allowed_btn:
+        bad.append(f"{p}: AppleTVParallaxButton is only allowed inside StatusPopoverView action tiles")
+print("\n".join(bad))
+PY
+)
+if [[ -z "$PARALLAX_BAD" ]]; then pass "Strict Apple TV 3D tilt scoping"; else fail "Apple TV 3D tilt misuse found" "$PARALLAX_BAD"; fi
+
+# 12. Zero bare user-facing legacy AI branding strings (OpenAI protocol names allowed)
+AI_COPY_BAD=$(python3 - <<'PY'
+from pathlib import Path
+import re
+
+patterns = [
+    r'"[^"]*AI 与翻译[^"]*"',
+    r'"[^"]*AI 排障[^"]*"',
+    r'"[^"]*AI & Translation[^"]*"',
+    r'"[^"]*AI Troubleshooter[^"]*"',
+    r'"[^"]*复制给 AI[^"]*"',
+    r'"[^"]*Copy for AI[^"]*"',
+    r'"[^"]*导入 AI 修复[^"]*"',
+    r'"[^"]*AI 修复方案[^"]*"',
+    r'"[^"]*AI 翻译配置[^"]*"',
+]
+rx = re.compile("|".join(patterns))
+bad = []
+for p in Path("Sources").rglob("*.swift"):
+    for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//"):
+            continue
+        if "OpenAI" in line:
+            continue
+        if rx.search(line):
+            bad.append(f"{p}:{i}: {stripped}")
+print("\n".join(bad))
+PY
+)
+if [[ -z "$AI_COPY_BAD" ]]; then pass "Zero bare user-facing legacy AI branding copy"; else fail "Legacy AI branding copy found" "$AI_COPY_BAD"; fi
+
+# 13. git diff --check
 DIFF_CHECK=$(git diff --check 2>&1 || true)
 if [[ -z "$DIFF_CHECK" ]]; then pass "git diff --check clean"; else fail "git diff --check reported whitespace/conflict issues" "$DIFF_CHECK"; fi
 

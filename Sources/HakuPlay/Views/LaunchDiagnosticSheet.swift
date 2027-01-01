@@ -60,7 +60,7 @@ struct LaunchDiagnosticSheet: View {
 
                 Spacer(minLength: 8)
 
-                Button("Close") {
+                Button(appState.t("关闭", "Close")) {
                     dismiss()
                 }
                 .buttonStyle(.bordered)
@@ -75,7 +75,7 @@ struct LaunchDiagnosticSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     // Cause explanation
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("ROOT CAUSE ANALYSIS")
+                        Text(appState.t("原因分析", "ROOT CAUSE ANALYSIS"))
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
                         Text(report.explanation)
@@ -94,11 +94,11 @@ struct LaunchDiagnosticSheet: View {
                     if !report.evidenceExcerpt.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("KEY LOG EVIDENCE")
+                                Text(appState.t("关键日志摘录", "KEY LOG EVIDENCE"))
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Button("Copy") {
+                                Button(appState.t("复制", "Copy")) {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(report.evidenceExcerpt, forType: .string)
                                     notice.flash(appState.t("已复制诊断日志", "Copied diagnostic log"))
@@ -120,7 +120,7 @@ struct LaunchDiagnosticSheet: View {
                     // Suggestions
                     if !report.suggestions.isEmpty {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("RECOMMENDED FIXES")
+                            Text(appState.t("建议修复步骤", "RECOMMENDED FIXES"))
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
                             ForEach(report.suggestions, id: \.self) { step in
@@ -174,9 +174,9 @@ struct LaunchDiagnosticSheet: View {
                     )
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(res.prompt, forType: .string)
-                    notice.flash(appState.t("已复制给 AI (~\(res.estimatedTokens) tokens)", "Copied for AI (~\(res.estimatedTokens) tokens)"))
+                    notice.flash(appState.t("已复制给大模型 (~\(res.estimatedTokens) tokens)", "Copied for LLM (~\(res.estimatedTokens) tokens)"))
                 } label: {
-                    Label(appState.t("复制给 AI 排障", "Copy for AI"), systemImage: "wand.and.stars")
+                    Label(appState.t("复制给大模型排障", "Copy for LLM"), systemImage: "wand.and.stars")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -186,7 +186,7 @@ struct LaunchDiagnosticSheet: View {
                     dismiss()
                     appState.openAITroubleshooter(gameID: report.game.id, sessionID: matchingSession?.id)
                 } label: {
-                    Label(appState.t("在 AI 排障助手中打开", "Open Troubleshooter"), systemImage: "arrow.up.right.square")
+                    Label(appState.t("在大模型排障助手中打开", "Open LLM Troubleshooter"), systemImage: "arrow.up.right.square")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

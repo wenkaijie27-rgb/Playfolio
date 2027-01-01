@@ -17,6 +17,8 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
     // Appearance & Popover Studio
     case appearanceMode
     case buttonHoverStyle
+    case menuBarIconStyle
+    case showRunningCountInMenuBar
     case telemetryOnlyWhenGaming
     case popoverStudioJump
     // Gameplay Boost & Display
@@ -74,6 +76,7 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
         case .screenRecordingPermission, .accessibilityPermission: "section-permissions"
         case .settingsBackup, .restoreAllDefaults: "section-backup"
         case .appearanceMode, .buttonHoverStyle: "section-appearance"
+        case .menuBarIconStyle, .showRunningCountInMenuBar: "section-menubar-icon"
         case .telemetryOnlyWhenGaming, .popoverStudioJump: "section-popover-studio"
         case .defaultGameSpeed, .defaultGameVolume, .defaultStartMuted: "section-speed-audio"
         case .enhancementMode, .enhancementLimit: "section-enhancement"
@@ -247,6 +250,24 @@ public enum SettingsSearchCatalog {
             subtitleEn: "Apple TV 3D Parallax / Liquid Glass Highlight / None",
             keywords: ["hover", "parallax", "3d", "apple tv", "animation", "动效", "视差", "悬停"],
             isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .menuBarIconStyle,
+            categoryZh: "菜单栏与弹窗", categoryEn: "Menu Bar & Popover",
+            titleZh: "菜单栏图标样式", titleEn: "Menu Bar Icon Style",
+            subtitleZh: "应用图标 / 游戏手柄 / 极简圆点",
+            subtitleEn: "App Icon / Game Controller / Minimal Dot",
+            keywords: ["icon", "menubar", "status bar", "logo", "图标", "菜单栏", "状态栏", "手柄", "圆点"],
+            isAdvanced: false, targetSection: "menuBarPopover"
+        ),
+        SettingsSearchDescriptor(
+            id: .showRunningCountInMenuBar,
+            categoryZh: "菜单栏与弹窗", categoryEn: "Menu Bar & Popover",
+            titleZh: "菜单栏显示运行游戏数量", titleEn: "Show Running Count in Menu Bar",
+            subtitleZh: "有游戏运行时在顶部菜单栏图标旁显示数字角标",
+            subtitleEn: "Shows active game count next to the Menu Bar icon",
+            keywords: ["count", "badge", "running", "menubar", "数量", "角标", "运行中", "菜单栏"],
+            isAdvanced: false, targetSection: "menuBarPopover"
         ),
         SettingsSearchDescriptor(
             id: .telemetryOnlyWhenGaming,
@@ -471,8 +492,8 @@ public enum SettingsSearchCatalog {
             id: .translationPageJump,
             categoryZh: "在线翻译", categoryEn: "Online Translation",
             titleZh: "在线翻译引擎与接口设置", titleEn: "Online Translation & API Settings",
-            subtitleZh: "配置 Apple 系统语言包、Google Key 与可选自定义接口；词典与实时翻译窗位于主窗口「AI 与翻译工作台」",
-            subtitleEn: "Configure Apple packs, Google key & optional custom API. MTool dictionaries live in AI & Translation Studio",
+            subtitleZh: "配置 Apple 系统语言包、Google Key 与可选自定义接口；词典与实时翻译窗位于主窗口「大模型与翻译工作台」",
+            subtitleEn: "Configure Apple packs, Google key & optional custom API. MTool dictionaries live in LLM & Translation Studio",
             keywords: ["endpoint", "openai", "ollama", "ocr", "mtool", "dict", "接口", "词典"],
             isAdvanced: false, targetSection: "translationOCR"
         ),
@@ -588,7 +609,7 @@ public enum SettingsSearchCatalog {
         SettingsSearchDescriptor(
             id: .aiPromptStudio,
             categoryZh: "开发者与日志", categoryEn: "Developer & Logs",
-            titleZh: "AI 排障助手（主窗口）", titleEn: "AI Troubleshooter (Main Window)",
+            titleZh: "大模型排障助手（主窗口）", titleEn: "LLM Troubleshooter (Main Window)",
             subtitleZh: "按游戏选择日志、勾选问题现象并自由描述，一键复制 Prompt 给大模型",
             subtitleEn: "Pick a game & run log, check symptoms, describe the issue, and copy a curated prompt",
             keywords: ["ai", "prompt", "llm", "chatgpt", "gemini", "claude", "codex", "antigravity", "提示词", "排障", "大模型", "黑屏", "卡顿", "闪退"],
@@ -597,10 +618,10 @@ public enum SettingsSearchCatalog {
         SettingsSearchDescriptor(
             id: .aiFixPatchImport,
             categoryZh: "开发者与日志", categoryEn: "Developer & Logs",
-            titleZh: "导入 AI 修复方案 (playfolio-fix.json)", titleEn: "Import AI Fix Patch (playfolio-fix.json)",
-            subtitleZh: "位于主窗口「AI 与翻译工作台 → AI 排障助手」，自动拦截危险字段并可 ⌘Z 撤回",
-            subtitleEn: "Located in AI & Translation Studio → AI Troubleshooter; blocks unsafe keys & supports ⌘Z",
-            keywords: ["playfolio-fix", "fix", "patch", "json", "diff", "修复", "方案", "导入", "补丁"],
+            titleZh: "导入大模型修复方案 (playfolio-fix.json)", titleEn: "Import LLM Fix Patch (playfolio-fix.json)",
+            subtitleZh: "位于主窗口「大模型与翻译工作台 → 大模型排障助手」，自动拦截危险字段并可 ⌘Z 撤回",
+            subtitleEn: "Located in LLM & Translation Studio → LLM Troubleshooter; blocks unsafe keys & supports ⌘Z",
+            keywords: ["ai", "llm", "playfolio-fix", "fix", "patch", "json", "diff", "修复", "方案", "导入", "补丁", "大模型"],
             isAdvanced: false, targetSection: "diagnosticsAI"
         ),
         SettingsSearchDescriptor(

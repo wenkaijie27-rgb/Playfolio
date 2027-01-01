@@ -18,10 +18,11 @@ struct Phase6FeaturesTests {
 
     @Test("PopoverWidgetModels gridColumns thresholds, clamping, and presets")
     func testPopoverWidgetModels() {
-        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 260) == 3)
-        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 360) == 4)
+        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 260) == 2)
+        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 320) == 3)
+        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 400) == 4)
         #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 500) == 5)
-        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 600) == 6)
+        #expect(HakuPopoverWidgetSpan.gridColumns(forContentWidth: 640) == 6)
 
         let oversized = HakuPopoverWidgetSpan(cols: 6, rows: 4)
         let clamped = oversized.clamped(

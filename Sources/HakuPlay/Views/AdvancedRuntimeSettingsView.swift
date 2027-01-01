@@ -90,15 +90,26 @@ struct AdvancedRuntimeSettingsView: View {
                         Button {
                             ui.selected = item
                         } label: {
-                            Text(item.label)
-                                .font(.caption.weight(selected ? .semibold : .medium))
-                                .padding(.horizontal, 12)
-                                .frame(height: 28)
-                                .foregroundStyle(selected ? .black : .primary)
-                                .background(
-                                    selected ? Color.accentColor : Color.primary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
+                            HStack(spacing: 4) {
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                                Text(item.label)
+                                    .font(.caption.weight(selected ? .semibold : .medium))
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .foregroundStyle(selected ? Color.primary : Color.secondary)
+                            .background(
+                                selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08), lineWidth: 1)
+                            )
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -192,10 +203,13 @@ struct AdvancedRuntimeSettingsView: View {
             ) {
                 ForEach(WineGraphicsBackend.allCases) { opt in
                     let active = appState.settings.runtimeDefaults.wineGraphicsBackend == opt
-                    Button((active ? "✓  " : "    ") + opt.localizedDisplayName(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改默认 Wine 图形后端", titleEn: "Change Wine Graphics Backend") {
                             appState.settings.runtimeDefaults.wineGraphicsBackend = opt
                         }
+                    } label: {
+                        if active { Label(opt.localizedDisplayName(lang), systemImage: "checkmark") }
+                        else { Text(opt.localizedDisplayName(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -205,10 +219,13 @@ struct AdvancedRuntimeSettingsView: View {
             ) {
                 ForEach(WinePrefixMode.allCases) { opt in
                     let active = appState.settings.runtimeDefaults.winePrefixMode == opt
-                    Button((active ? "✓  " : "    ") + opt.localizedDisplayName(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改默认 Wine 容器模式", titleEn: "Change Wine Container Mode") {
                             appState.settings.runtimeDefaults.winePrefixMode = opt
                         }
+                    } label: {
+                        if active { Label(opt.localizedDisplayName(lang), systemImage: "checkmark") }
+                        else { Text(opt.localizedDisplayName(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -218,10 +235,13 @@ struct AdvancedRuntimeSettingsView: View {
             ) {
                 ForEach(WineWindowsVersion.allCases) { ver in
                     let active = appState.settings.runtimeDefaults.wineWindowsVersion == ver
-                    Button((active ? "✓  " : "    ") + ver.localizedDisplayName(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改默认 Windows 版本", titleEn: "Change Windows Version") {
                             appState.settings.runtimeDefaults.wineWindowsVersion = ver
                         }
+                    } label: {
+                        if active { Label(ver.localizedDisplayName(lang), systemImage: "checkmark") }
+                        else { Text(ver.localizedDisplayName(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -231,10 +251,13 @@ struct AdvancedRuntimeSettingsView: View {
             ) {
                 ForEach([WineMouseWarpOverride.disable, .force], id: \.self) { warp in
                     let active = appState.settings.runtimeDefaults.wineMouseWarpOverride == warp
-                    Button((active ? "✓  " : "    ") + warp.localizedTitle(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改默认指针回中", titleEn: "Change Mouse Warp") {
                             appState.settings.runtimeDefaults.wineMouseWarpOverride = warp
                         }
+                    } label: {
+                        if active { Label(warp.localizedTitle(lang), systemImage: "checkmark") }
+                        else { Text(warp.localizedTitle(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -352,10 +375,13 @@ struct AdvancedRuntimeSettingsView: View {
                 ForEach(["", "metal", "opengl", "software"], id: \.self) { drv in
                     let active = appState.settings.runtimeDefaults.kirikiriRenderer == drv
                     let label = drv.isEmpty ? t("自动 (Auto)", "Auto") : drv
-                    Button((active ? "✓  " : "    ") + label) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 KirikiriSDL2 渲染器", titleEn: "Change KirikiriSDL2 Renderer") {
                             appState.settings.runtimeDefaults.kirikiriRenderer = drv
                         }
+                    } label: {
+                        if active { Label(label, systemImage: "checkmark") }
+                        else { Text(label) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -407,17 +433,23 @@ struct AdvancedRuntimeSettingsView: View {
                 title: t("默认舞台画质 (--quality)", "Default Stage Quality"),
                 currentLabel: appState.settings.runtimeDefaults.ruffleQuality?.localizedTitle(lang) ?? t("默认 (Auto)", "Auto")
             ) {
-                Button((appState.settings.runtimeDefaults.ruffleQuality == nil ? "✓  " : "    ") + t("默认 (Auto)", "Auto")) {
+                Button {
                     appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ruffle 画质", titleEn: "Change Ruffle Quality") {
                         appState.settings.runtimeDefaults.ruffleQuality = nil
                     }
+                } label: {
+                    if appState.settings.runtimeDefaults.ruffleQuality == nil { Label(t("默认 (Auto)", "Auto"), systemImage: "checkmark") }
+                    else { Text(t("默认 (Auto)", "Auto")) }
                 }
                 ForEach(RuffleQuality.allCases) { q in
                     let active = appState.settings.runtimeDefaults.ruffleQuality == q
-                    Button((active ? "✓  " : "    ") + q.localizedTitle(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ruffle 画质", titleEn: "Change Ruffle Quality") {
                             appState.settings.runtimeDefaults.ruffleQuality = q
                         }
+                    } label: {
+                        if active { Label(q.localizedTitle(lang), systemImage: "checkmark") }
+                        else { Text(q.localizedTitle(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -425,17 +457,23 @@ struct AdvancedRuntimeSettingsView: View {
                 title: t("默认缩放方式 (--scale)", "Default Scale Mode"),
                 currentLabel: appState.settings.runtimeDefaults.ruffleScaleMode?.localizedTitle(lang) ?? t("默认 (Auto)", "Auto")
             ) {
-                Button((appState.settings.runtimeDefaults.ruffleScaleMode == nil ? "✓  " : "    ") + t("默认 (Auto)", "Auto")) {
+                Button {
                     appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ruffle 缩放方式", titleEn: "Change Ruffle Scale") {
                         appState.settings.runtimeDefaults.ruffleScaleMode = nil
                     }
+                } label: {
+                    if appState.settings.runtimeDefaults.ruffleScaleMode == nil { Label(t("默认 (Auto)", "Auto"), systemImage: "checkmark") }
+                    else { Text(t("默认 (Auto)", "Auto")) }
                 }
                 ForEach(RuffleScaleMode.allCases) { s in
                     let active = appState.settings.runtimeDefaults.ruffleScaleMode == s
-                    Button((active ? "✓  " : "    ") + s.localizedTitle(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ruffle 缩放方式", titleEn: "Change Ruffle Scale") {
                             appState.settings.runtimeDefaults.ruffleScaleMode = s
                         }
+                    } label: {
+                        if active { Label(s.localizedTitle(lang), systemImage: "checkmark") }
+                        else { Text(s.localizedTitle(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -443,17 +481,23 @@ struct AdvancedRuntimeSettingsView: View {
                 title: t("默认 GPU 偏好 (--power)", "Default GPU Power"),
                 currentLabel: appState.settings.runtimeDefaults.rufflePowerPreference?.localizedTitle(lang) ?? t("默认 (Auto)", "Auto")
             ) {
-                Button((appState.settings.runtimeDefaults.rufflePowerPreference == nil ? "✓  " : "    ") + t("默认 (Auto)", "Auto")) {
+                Button {
                     appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ruffle GPU 偏好", titleEn: "Change Ruffle Power") {
                         appState.settings.runtimeDefaults.rufflePowerPreference = nil
                     }
+                } label: {
+                    if appState.settings.runtimeDefaults.rufflePowerPreference == nil { Label(t("默认 (Auto)", "Auto"), systemImage: "checkmark") }
+                    else { Text(t("默认 (Auto)", "Auto")) }
                 }
                 ForEach(RufflePowerPreference.allCases) { p in
                     let active = appState.settings.runtimeDefaults.rufflePowerPreference == p
-                    Button((active ? "✓  " : "    ") + p.localizedTitle(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ruffle GPU 偏好", titleEn: "Change Ruffle Power") {
                             appState.settings.runtimeDefaults.rufflePowerPreference = p
                         }
+                    } label: {
+                        if active { Label(p.localizedTitle(lang), systemImage: "checkmark") }
+                        else { Text(p.localizedTitle(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -463,17 +507,23 @@ struct AdvancedRuntimeSettingsView: View {
                 title: t("默认渲染器 (RENPY_RENDERER)", "Default Renderer"),
                 currentLabel: appState.settings.runtimeDefaults.renpyRenderer?.localizedTitle(lang) ?? t("自动默认 (Auto)", "Auto")
             ) {
-                Button((appState.settings.runtimeDefaults.renpyRenderer == nil ? "✓  " : "    ") + t("自动默认 (Auto)", "Auto")) {
+                Button {
                     appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ren'Py 渲染器", titleEn: "Change Ren'Py Renderer") {
                         appState.settings.runtimeDefaults.renpyRenderer = nil
                     }
+                } label: {
+                    if appState.settings.runtimeDefaults.renpyRenderer == nil { Label(t("自动默认 (Auto)", "Auto"), systemImage: "checkmark") }
+                    else { Text(t("自动默认 (Auto)", "Auto")) }
                 }
                 ForEach(RenpyRenderer.allCases) { r in
                     let active = appState.settings.runtimeDefaults.renpyRenderer == r
-                    Button((active ? "✓  " : "    ") + r.localizedTitle(lang)) {
+                    Button {
                         appState.recordSettingsChange(scope: .advancedRuntime, titleZh: "修改 Ren'Py 渲染器", titleEn: "Change Ren'Py Renderer") {
                             appState.settings.runtimeDefaults.renpyRenderer = r
                         }
+                    } label: {
+                        if active { Label(r.localizedTitle(lang), systemImage: "checkmark") }
+                        else { Text(r.localizedTitle(lang)) }
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }

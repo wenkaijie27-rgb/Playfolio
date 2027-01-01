@@ -263,6 +263,35 @@ struct SettingsSearchResultsView: View {
             }
             .fixedSize()
 
+                        case .menuBarIconStyle:
+            Picker("", selection: Binding(
+                get: { appState.settings.menuBarIconStyle },
+                set: { style in
+                    appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换菜单栏图标", titleEn: "Menu Bar Icon", notifyInline: true) {
+                        appState.settings.menuBarIconStyle = style
+                    }
+                    appState.notifyMenuBarPinsChanged()
+                }
+            )) {
+                ForEach(HakuMenuBarIconStyle.allCases) { style in
+                    Text(style.localizedTitle(lang)).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+
+        case .showRunningCountInMenuBar:
+            HakuToggleSwitch(isOn: Binding(
+                get: { appState.settings.showRunningCountInMenuBar },
+                set: { show in
+                    appState.recordSettingsChange(scope: .appearanceAndPopover, titleZh: "切换运行数量角标", titleEn: "Running Count Badge", notifyInline: true) {
+                        appState.settings.showRunningCountInMenuBar = show
+                    }
+                    appState.notifyMenuBarPinsChanged()
+                }
+            ))
+
         case .telemetryOnlyWhenGaming:
             HakuToggleSwitch(isOn: Binding(
                 get: { appState.settings.showTelemetryInMenuBarOnlyWhenGaming },
@@ -664,7 +693,7 @@ struct SettingsSearchResultsView: View {
             ))
 
         case .aiPromptStudio:
-            Button(t("打开 AI 排障助手", "Open Troubleshooter")) {
+            Button(t("打开大模型排障助手", "Open LLM Troubleshooter")) {
                 appState.openAIStudio(.diagnosticsLLM)
             }
             .buttonStyle(.borderedProminent)
