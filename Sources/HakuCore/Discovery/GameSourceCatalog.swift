@@ -3,6 +3,7 @@ import Foundation
 public enum GameSourceKind: String, Codable, Sendable, CaseIterable, Identifiable {
     case rssFeed
     case jsonCatalog
+    case githubReleases
     case webPortal
 
     public var id: String { rawValue }
@@ -11,6 +12,7 @@ public enum GameSourceKind: String, Codable, Sendable, CaseIterable, Identifiabl
         switch self {
         case .rssFeed: L10n.t("RSS 订阅源", "RSS Feed", lang)
         case .jsonCatalog: L10n.t("JSON 目录源", "JSON Catalog", lang)
+        case .githubReleases: L10n.t("GitHub 发布源", "GitHub Releases", lang)
         case .webPortal: L10n.t("网页直达站", "Web Portal", lang)
         }
     }
@@ -154,6 +156,7 @@ public struct DiscoveredGameItem: Identifiable, Sendable, Hashable {
     public let tags: [String]
     public let variants: [DiscoveredGameUploadPreview]
     public let screenshots: [URL]
+    public let versionTag: String?
 
     public init(
         id: String,
@@ -176,7 +179,8 @@ public struct DiscoveredGameItem: Identifiable, Sendable, Hashable {
         genre: String? = nil,
         tags: [String] = [],
         variants: [DiscoveredGameUploadPreview] = [],
-        screenshots: [URL] = []
+        screenshots: [URL] = [],
+        versionTag: String? = nil
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -199,6 +203,7 @@ public struct DiscoveredGameItem: Identifiable, Sendable, Hashable {
         self.tags = tags
         self.variants = variants
         self.screenshots = screenshots
+        self.versionTag = versionTag
     }
 
     public var isItchIOGame: Bool {
@@ -208,6 +213,19 @@ public struct DiscoveredGameItem: Identifiable, Sendable, Hashable {
 
     public var displayDate: Date? {
         updatedAtDate ?? publishedAtDate
+    }
+
+    public var canonicalSourceGameID: String {
+        if let gid = itchGameID {
+            return "itch:\(gid)"
+        }
+        if let host = pageURL.host?.lowercased(), host == "github.com" {
+            let parts = pageURL.path.split(separator: "/", omittingEmptySubsequences: true)
+            if parts.count >= 2 {
+                return "github:\(parts[0].lowercased())/\(parts[1].lowercased())"
+            }
+        }
+        return id
     }
 }
 
@@ -481,6 +499,16 @@ public enum GameSourceParser {
         let trimmed = source.urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
+        if source.kind == .githubReleases {
+            guard let normalized = normalizeGitHubReleasesEndpoint(trimmed) else { return nil }
+            var comps = URLComponents(url: normalized.apiURL, resolvingAgainstBaseURL: false)
+            comps?.queryItems = [
+                URLQueryItem(name: "per_page", value: "20"),
+                URLQueryItem(name: "page", value: String(max(1, page)))
+            ]
+            return comps?.url
+        }
+
         if trimmed.contains("{page}") {
             let replaced = trimmed.replacingOccurrences(of: "{page}", with: String(max(1, page)))
             return URL(string: replaced)
@@ -518,19 +546,27 @@ public enum GameSourceParser {
             throw GameSourceError.invalidSourceURL(source.urlString)
         }
 
-        let data = try await performGET(url: url, timeout: 20)
+        let accept = source.kind == .githubReleases
+            ? "application/vnd.github+json"
+            : "application/json, application/xml, text/html;q=0.9, */*;q=0.8"
+        let data = try await performGET(url: url, timeout: 20, accept: accept)
         let items: [DiscoveredGameItem]
         switch source.kind {
         case .rssFeed:
             items = parseRSS(data, source: source)
         case .jsonCatalog:
             items = try parseJSONCatalog(data, source: source)
+        case .githubReleases:
+            let slug = normalizeGitHubReleasesEndpoint(source.urlString)?.repoSlug ?? source.name
+            items = parseGitHubReleasesJSON(data, source: source, repoSlug: slug)
         case .webPortal:
             items = []
         }
 
         let host = url.host?.lowercased() ?? ""
-        let supportsPagination = source.urlString.contains("{page}") || (source.kind == .rssFeed && host.contains("itch.io"))
+        let supportsPagination = source.kind == .githubReleases
+            || source.urlString.contains("{page}")
+            || (source.kind == .rssFeed && host.contains("itch.io"))
         let hasMore = supportsPagination && items.count >= 20
         return DiscoveredFeedPage(items: items, page: page, hasMore: hasMore)
     }
@@ -735,11 +771,15 @@ public enum GameSourceParser {
         return components.url
     }
 
-    private static func performGET(url: URL, timeout: TimeInterval) async throws -> Data {
+    private static func performGET(
+        url: URL,
+        timeout: TimeInterval,
+        accept: String = "application/json, application/xml, text/html;q=0.9, */*;q=0.8"
+    ) async throws -> Data {
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("application/json, application/xml, text/html;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
 
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse {
@@ -798,6 +838,8 @@ public enum GameSourceParser {
             let tags: [String]?
             let platforms: [String]?
             let price: String?
+            let version: String?
+            let versionTag: String?
             let variants: [RawVariant]?
             let releases: [RawVariant]?
         }
@@ -908,7 +950,153 @@ public enum GameSourceParser {
                 genre: raw.genre,
                 tags: raw.tags ?? [],
                 variants: annotatedVariants,
-                screenshots: screenshotURLs
+                screenshots: screenshotURLs,
+                versionTag: raw.versionTag ?? raw.version
+            )
+        }
+    }
+
+    // MARK: - GitHub Releases Source Support
+
+    public static func normalizeGitHubReleasesEndpoint(_ raw: String) -> (apiURL: URL, repoSlug: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Shorthand "owner/repo"
+        if !trimmed.contains("://") {
+            let clean = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let parts = clean.split(separator: "/", omittingEmptySubsequences: true)
+            guard parts.count == 2 else { return nil }
+            let slug = "\(parts[0])/\(parts[1])"
+            guard let url = URL(string: "https://api.github.com/repos/\(slug)/releases") else { return nil }
+            return (url, slug)
+        }
+
+        guard let parsed = URL(string: trimmed), let host = parsed.host?.lowercased() else { return nil }
+        let parts = parsed.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if host == "api.github.com", parts.count >= 3, parts[0].lowercased() == "repos" {
+            let slug = "\(parts[1])/\(parts[2])"
+            guard let url = URL(string: "https://api.github.com/repos/\(slug)/releases") else { return nil }
+            return (url, slug)
+        }
+        if host == "github.com", parts.count >= 2 {
+            let slug = "\(parts[0])/\(parts[1])"
+            guard let url = URL(string: "https://api.github.com/repos/\(slug)/releases") else { return nil }
+            return (url, slug)
+        }
+        return nil
+    }
+
+    public static func parseGitHubReleasesJSON(
+        _ data: Data,
+        source: GameCatalogSource,
+        repoSlug: String
+    ) -> [DiscoveredGameItem] {
+        struct RawAuthor: Decodable {
+            let login: String?
+        }
+        struct RawAsset: Decodable {
+            let id: Int
+            let name: String
+            let size: Int64?
+            let browser_download_url: String
+        }
+        struct RawRelease: Decodable {
+            let id: Int
+            let tag_name: String
+            let name: String?
+            let body: String?
+            let html_url: String
+            let published_at: String?
+            let draft: Bool?
+            let prerelease: Bool?
+            let author: RawAuthor?
+            let assets: [RawAsset]?
+        }
+
+        guard let releases = try? JSONDecoder().decode([RawRelease].self, from: data) else {
+            return []
+        }
+
+        let allowedExts: Set<String> = ["zip", "7z", "rar", "dmg", "tgz", "gz", "exe", "swf"]
+        let rejectedTokens = [".sha256", ".sha512", ".sig", ".asc", ".txt", ".json", ".blockmap", ".yml", ".yaml"]
+
+        return releases.compactMap { rel in
+            if rel.draft == true { return nil }
+            guard let pageURL = URL(string: rel.html_url) else { return nil }
+
+            let validAssets = (rel.assets ?? []).filter { asset in
+                let lower = asset.name.lowercased()
+                if rejectedTokens.contains(where: { lower.contains($0) }) { return false }
+                let ext = URL(fileURLWithPath: lower).pathExtension
+                return allowedExts.contains(ext)
+            }
+
+            let rawPreviews = validAssets.map { asset -> DiscoveredGameUploadPreview in
+                let lower = asset.name.lowercased()
+                var plats: [String] = []
+                if lower.contains("mac") || lower.contains("osx") || lower.contains("darwin") || lower.contains("arm64") {
+                    plats.append("macos")
+                }
+                if lower.contains("win") || lower.hasSuffix(".exe") {
+                    plats.append("windows")
+                }
+                if lower.contains("linux") || lower.contains("appimage") {
+                    plats.append("linux")
+                }
+                if lower.contains("web") || lower.contains("html") {
+                    plats.append("web")
+                }
+                let sizeLabel = asset.size.flatMap { $0 > 0 ? ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) : nil }
+                return DiscoveredGameUploadPreview(
+                    id: "gh-asset-\(asset.id)",
+                    name: asset.name,
+                    sizeText: sizeLabel,
+                    sizeBytes: asset.size,
+                    platforms: plats,
+                    detectedLanguages: detectLanguages(from: asset.name),
+                    directDownloadURL: URL(string: asset.browser_download_url)
+                )
+            }
+
+            let annotated = recommendUploads(rawPreviews, tags: [source.tag], engineHint: source.tag)
+            let preferredDL = annotated.first(where: { $0.isRecommendedForPlayfolio && $0.directDownloadURL != nil })?.directDownloadURL
+                ?? annotated.first(where: { $0.directDownloadURL != nil })?.directDownloadURL
+            let relTitle = (rel.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                ?? "\(repoSlug) \(rel.tag_name)"
+            let bodyClean = stripHTML(rel.body ?? "")
+            let pubDate = parseFeedDate(rel.published_at)
+
+            var aggPlatforms: [String] = []
+            for u in annotated {
+                for p in u.platforms where !aggPlatforms.contains(p) {
+                    aggPlatforms.append(p)
+                }
+            }
+
+            return DiscoveredGameItem(
+                id: "gh-\(repoSlug.lowercased())-\(rel.id)",
+                sourceID: source.id,
+                sourceName: source.name,
+                title: relTitle,
+                summary: bodyClean,
+                engineHint: source.tag.isEmpty ? "GitHub" : source.tag,
+                pageURL: pageURL,
+                directDownloadURL: preferredDL,
+                publishedAt: rel.published_at,
+                coverImageURL: nil,
+                author: rel.author?.login ?? repoSlug.split(separator: "/").first.map(String.init),
+                platforms: aggPlatforms,
+                priceText: rel.prerelease == true ? "Pre-release" : "Free",
+                updatedAt: rel.published_at,
+                publishedAtDate: pubDate,
+                updatedAtDate: pubDate,
+                itchGameID: nil,
+                genre: source.tag,
+                tags: rel.prerelease == true ? ["github", "prerelease"] : ["github", "release"],
+                variants: annotated,
+                screenshots: [],
+                versionTag: rel.tag_name
             )
         }
     }
@@ -1722,6 +1910,63 @@ private final class RSSFeedXMLParser: NSObject, XMLParserDelegate {
             )
             items.append(item)
         }
+    }
+}
+
+public enum DiscoverLibraryMatcher {
+    public static func normalizedURLKey(_ urlString: String) -> String {
+        guard var comps = URLComponents(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return urlString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        comps.query = nil
+        comps.fragment = nil
+        var path = comps.path.lowercased()
+        while path.hasSuffix("/") && path.count > 1 {
+            path.removeLast()
+        }
+        let scheme = (comps.scheme ?? "https").lowercased()
+        let host = (comps.host ?? "").lowercased()
+        return "\(scheme)://\(host)\(path)"
+    }
+
+    public static func matchInstalledGame(for item: DiscoveredGameItem, in games: [GameEntry]) -> GameEntry? {
+        let itemURLKey = normalizedURLKey(item.pageURL.absoluteString)
+        let itemSourceID = item.canonicalSourceGameID
+
+        if let match = games.first(where: { entry in
+            guard let srcURL = entry.sourcePageURL, !srcURL.isEmpty else { return false }
+            return normalizedURLKey(srcURL) == itemURLKey
+        }) {
+            return match
+        }
+
+        if let match = games.first(where: { entry in
+            guard let sid = entry.sourceGameID, !sid.isEmpty else { return false }
+            return sid == itemSourceID
+        }) {
+            return match
+        }
+
+        let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanTitle.isEmpty {
+            return games.first { entry in
+                entry.sourcePageURL == nil &&
+                entry.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == cleanTitle
+            }
+        }
+        return nil
+    }
+
+    public static func hasAvailableUpdate(item: DiscoveredGameItem, installed: GameEntry) -> Bool {
+        if let remoteVer = item.versionTag?.trimmingCharacters(in: .whitespacesAndNewlines), !remoteVer.isEmpty,
+           let localVer = installed.sourceVersionTag?.trimmingCharacters(in: .whitespacesAndNewlines), !localVer.isEmpty {
+            return remoteVer.caseInsensitiveCompare(localVer) != .orderedSame
+        }
+        if let remoteDate = item.updatedAtDate ?? item.publishedAtDate,
+           let localDate = installed.sourceUpdatedAt {
+            return remoteDate.timeIntervalSince(localDate) > 60
+        }
+        return false
     }
 }
 

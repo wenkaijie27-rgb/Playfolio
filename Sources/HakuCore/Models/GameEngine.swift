@@ -502,6 +502,11 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
     public var enhancementLimitOverride: EnhancementLimit?
     public var engineOverrides: EngineLaunchOverrides?
     public var trainerConfig: RPGMakerTrainerConfig?
+    public var sourcePageURL: String?
+    public var sourceGameID: String?
+    public var sourceVersionTag: String?
+    public var sourceUpdatedAt: Date?
+    public var coverImagePath: String?
     public var isFavorite: Bool
     public var playTimeSeconds: TimeInterval
     public var lastPlayedAt: Date?
@@ -530,6 +535,11 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
         enhancementLimitOverride: EnhancementLimit? = nil,
         engineOverrides: EngineLaunchOverrides? = nil,
         trainerConfig: RPGMakerTrainerConfig? = nil,
+        sourcePageURL: String? = nil,
+        sourceGameID: String? = nil,
+        sourceVersionTag: String? = nil,
+        sourceUpdatedAt: Date? = nil,
+        coverImagePath: String? = nil,
         isFavorite: Bool = false,
         playTimeSeconds: TimeInterval = 0,
         lastPlayedAt: Date? = nil,
@@ -557,6 +567,11 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
         self.enhancementLimitOverride = enhancementLimitOverride
         self.engineOverrides = engineOverrides
         self.trainerConfig = trainerConfig
+        self.sourcePageURL = sourcePageURL
+        self.sourceGameID = sourceGameID
+        self.sourceVersionTag = sourceVersionTag
+        self.sourceUpdatedAt = sourceUpdatedAt
+        self.coverImagePath = coverImagePath
         self.isFavorite = isFavorite
         self.playTimeSeconds = playTimeSeconds
         self.lastPlayedAt = lastPlayedAt
@@ -582,6 +597,14 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
     public var iconURL: URL? {
         guard let iconRelativePath, !iconRelativePath.isEmpty else { return nil }
         return rootURL.appendingPathComponent(iconRelativePath)
+    }
+
+    public var preferredArtworkURL: URL? {
+        if let coverImagePath, !coverImagePath.isEmpty,
+           FileManager.default.fileExists(atPath: coverImagePath) {
+            return URL(fileURLWithPath: coverImagePath)
+        }
+        return iconURL
     }
 
     /// Returns only warnings relevant to the currently selected backend, hiding legacy fallback hints once resolved.

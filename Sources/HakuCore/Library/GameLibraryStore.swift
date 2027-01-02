@@ -117,6 +117,69 @@ public actor GameLibraryStore {
         return entry
     }
 
+    /// Re-points an existing game entry to a freshly extracted update directory while preserving
+    /// its UUID, isolated saves, snapshots, Wine prefix, playtime, favorites, and compatibility overrides.
+    @discardableResult
+    public func applyInPlaceUpdate(
+        id: UUID,
+        newRootPath: String,
+        updatedEngine: GameEngine,
+        updatedSubEngineDetail: String?,
+        updatedEntryRelativePath: String?,
+        updatedIconRelativePath: String?,
+        sourcePageURL: String? = nil,
+        sourceGameID: String? = nil,
+        sourceVersionTag: String? = nil,
+        sourceUpdatedAt: Date? = nil,
+        coverImagePath: String? = nil
+    ) throws -> GameEntry {
+        guard let index = state.games.firstIndex(where: { $0.id == id }) else {
+            throw GameLibraryStoreError.gameNotFound(id)
+        }
+        var entry = state.games[index]
+        let oldRoot = URL(fileURLWithPath: entry.rootPath).standardizedFileURL.path
+        let newRoot = URL(fileURLWithPath: newRootPath).standardizedFileURL.path
+
+        if let mtool = entry.mtoolDictionaryPath, !mtool.isEmpty {
+            let stdMTool = URL(fileURLWithPath: mtool).standardizedFileURL.path
+            if stdMTool == oldRoot {
+                entry.mtoolDictionaryPath = newRoot
+            } else if stdMTool.hasPrefix(oldRoot + "/") {
+                let rel = String(stdMTool.dropFirst(oldRoot.count + 1))
+                entry.mtoolDictionaryPath = URL(fileURLWithPath: newRoot).appendingPathComponent(rel).path
+            }
+        }
+
+        entry.rootPath = newRoot
+        entry.engine = updatedEngine
+        if !updatedEngine.supportedBackends.contains(entry.preferredBackend) {
+            entry.preferredBackend = updatedEngine.defaultBackend
+        }
+        entry.subEngineDetail = updatedSubEngineDetail
+        entry.entryRelativePath = updatedEntryRelativePath
+        if let updatedIconRelativePath {
+            entry.iconRelativePath = updatedIconRelativePath
+        }
+        if let sourcePageURL, !sourcePageURL.isEmpty {
+            entry.sourcePageURL = sourcePageURL
+        }
+        if let sourceGameID, !sourceGameID.isEmpty {
+            entry.sourceGameID = sourceGameID
+        }
+        if let sourceVersionTag, !sourceVersionTag.isEmpty {
+            entry.sourceVersionTag = sourceVersionTag
+        }
+        if let sourceUpdatedAt {
+            entry.sourceUpdatedAt = sourceUpdatedAt
+        }
+        if let coverImagePath, !coverImagePath.isEmpty {
+            entry.coverImagePath = coverImagePath
+        }
+        state.games[index] = entry
+        try persist()
+        return entry
+    }
+
     /// Batch-relocates every game whose `rootPath` starts with `oldPrefix` and whose mapped folder exists under `newPrefix`.
     @discardableResult
     public func batchRelocatePrefix(oldPrefix: String, newPrefix: String, fm: FileManager = .default) throws -> Int {

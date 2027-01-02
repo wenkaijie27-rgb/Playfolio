@@ -214,3 +214,12 @@
 - [x] **UI 全链路打通**：[SettingsView.swift](Sources/HakuPlay/Views/SettingsView.swift) 常规页管理多盘与钥匙串 API Key；[DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift) 新增下载中心 Popover；[DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift) 支持每下载选盘、官方 API 一键直下及免登录应用内下载；[HakuPlayApp.swift](Sources/HakuPlay/HakuPlayApp.swift) 退出确认覆盖活跃下载。
 - [x] **验证**：`./scripts/audit-ui-hig.sh` **13/13 PASS**；**36/36 测试套件验证全绿**（新增 [Stage23DiscoverDownloadsAndItchTests.swift](Tests/HakuCoreTests/Stage23DiscoverDownloadsAndItchTests.swift) 7/7 全过；`Stage1Companion` 独立复测 14/14 含真实 Wine Rosetta 2 证明通过）。
 - [ ] **待完成**：构建并校验双规范包（`0.9.8 build 47`），随后实机验收阶段 D1+D2 或进入 **阶段 D3**（已安装游戏更新检测、封面回填游戏库、GitHub Releases 源与日文站接管）。
+
+---
+
+## Stage D3 (2027-01-02 PST) — 已安装关联、保档覆盖更新、封面回填、GitHub Releases 源与日文站应用内接管 (`0.9.8 build 48`)
+- [x] **无损保档更新与封面持久化**：[GameEngine.swift](Sources/HakuCore/Models/GameEngine.swift) / [SaveManager.swift](Sources/HakuCore/Library/SaveManager.swift) / [GameLibraryStore.swift](Sources/HakuCore/Library/GameLibraryStore.swift) 扩展向后兼容来源字段、`Covers/` 离线封面存储与 `applyInPlaceUpdate(...)`（保留 UUID/存档/快照/Wine 前缀/时长/收藏/兼容覆盖并重映射内嵌 `mtoolDictionaryPath`）。
+- [x] **GitHub Releases 源与库匹配引擎**：[GameSourceCatalog.swift](Sources/HakuCore/Discovery/GameSourceCatalog.swift) 新增 `GameSourceKind.githubReleases`（支持 `owner/repo` 与分页、自动过滤 draft/校验文件）与 `DiscoverLibraryMatcher`（归一化 URL/`sourceGameID`/标题匹配 + 版本/时间戳更新检测）。
+- [x] **UI 全面联动**：[LibraryView.swift](Sources/HakuPlay/Views/LibraryView.swift) 自动回填商店封面并展示 `↑ 有新版`；[DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift) 新增 `仅已安装` 筛选、安装/更新状态徽章，并将日文网页站接入 `InAppDownloadSheet` 应用内下载接管；[DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift) 呈现 `更新至新版（保留存档）` 与 `启动游玩`。
+- [x] **验证**：`./scripts/audit-ui-hig.sh` **13/13 PASS**；**`241 tests in 37 suites passed after 2.906 seconds.`**（含新增 [Stage24DiscoverDeepLinkageAndGitHubTests.swift](Tests/HakuCoreTests/Stage24DiscoverDeepLinkageAndGitHubTests.swift)）。
+- [ ] **待完成**：构建并校验双规范包（`0.9.8 build 48`），随后可进行 D1–D3 全链路实机/Gemini Computer-Use 验收或按需推送 GitHub / 发版。

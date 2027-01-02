@@ -43,6 +43,8 @@ private final class DiscoverViewModel: ObservableObject {
     @Published var selectedSourceFilter: String = "all"
     @Published var platformFilter: DiscoverPlatformFilter = .all
     @Published var sortOrder: DiscoverSortOrder = .feedDefault
+    @Published var showInstalledOnly: Bool = false
+    @Published var activePortalSheet: GameCatalogSource?
 
     // Online itch.io search state
     @Published var isSearchingOnline = false
@@ -149,6 +151,16 @@ struct DiscoverGamesView: View {
         }
         .onChange(of: appState.discoverSearchFocusTick) { _, _ in
             searchFocused = true
+        }
+        .sheet(item: $vm.activePortalSheet) { portal in
+            if let portalURL = portal.url {
+                InAppDownloadSheet(
+                    initialURL: portalURL,
+                    gameTitle: portal.name,
+                    coverImageURL: nil,
+                    initialDestinationPath: appState.effectiveGamesInstallRootURL().path
+                )
+            }
         }
     }
 
@@ -434,6 +446,28 @@ struct DiscoverGamesView: View {
             .fixedSize()
 
             if !isOnlineMode {
+                let anyInstalled = appState.discoveredItems.contains {
+                    DiscoverLibraryMatcher.matchInstalledGame(for: $0, in: appState.games) != nil
+                }
+                if anyInstalled {
+                    Button {
+                        vm.showInstalledOnly.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: vm.showInstalledOnly ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 10))
+                            Text(t("仅已安装", "Installed"))
+                                .font(.caption.weight(vm.showInstalledOnly ? .semibold : .regular))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(vm.showInstalledOnly ? Color.green.opacity(0.20) : Color.primary.opacity(0.055), in: Capsule())
+                        .foregroundStyle(vm.showInstalledOnly ? Color.green : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(vm.showInstalledOnly ? .isSelected : [])
+                }
+
                 Picker(t("排序", "Sort"), selection: $vm.sortOrder) {
                     ForEach(DiscoverSortOrder.allCases) { s in
                         Text(s.label(lang)).tag(s)
@@ -469,7 +503,10 @@ struct DiscoverGamesView: View {
     // MARK: - Storefront Artwork Card
 
     private func storeGameCard(_ item: DiscoveredGameItem) -> some View {
-        Button {
+        let installedMatch = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: appState.games)
+        let hasUpdate = installedMatch.map { DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: $0) } ?? false
+
+        return Button {
             vm.navigationPath.append(item)
         } label: {
             VStack(alignment: .leading, spacing: 0) {
@@ -552,7 +589,18 @@ struct DiscoverGamesView: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        if item.directDownloadURL != nil {
+                        if hasUpdate {
+                            Label(t("有更新", "Update"), systemImage: "arrow.up.circle.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.orange)
+                        } else if installedMatch != nil {
+                            Label(t("已安装", "Installed"), systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.green)
+                        } else if item.directDownloadURL != nil {
                             Label(t("可直下", "Direct"), systemImage: "arrow.down.circle.fill")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Color.accentColor)
@@ -736,31 +784,42 @@ struct DiscoverGamesView: View {
                     .foregroundStyle(.tertiary)
             }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 10)], alignment: .leading, spacing: 10) {
                 ForEach(enabledPortals) { portal in
                     if let url = portal.url {
-                        Link(destination: url) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "globe")
-                                    .foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(portal.name)
-                                        .font(.callout.weight(.semibold))
-                                        .lineLimit(1)
-                                    Text(portal.tag)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Button {
+                                vm.activePortalSheet = portal
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "macwindow")
+                                        .foregroundStyle(Color.accentColor)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(portal.name)
+                                            .font(.callout.weight(.semibold))
+                                            .lineLimit(1)
+                                        Text("\(portal.tag) · \(t("应用内打开", "In-App"))")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 4)
                                 }
-                                Spacer()
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Link(destination: url) {
                                 Image(systemName: "arrow.up.right")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                    .padding(4)
                             }
-                            .padding(11)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+                            .help(t("在外部浏览器中打开", "Open in external browser"))
+                            .accessibilityLabel(t("在外部浏览器中打开 \(portal.name)", "Open \(portal.name) in browser"))
                         }
-                        .buttonStyle(.plain)
+                        .padding(11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
                     }
                 }
             }
@@ -1219,7 +1278,12 @@ struct DiscoverGamesView: View {
                             Text(kind.displayName(lang)).tag(kind)
                         }
                     }
-                    TextField("https://itch.io/games/free/tag-rpgmaker.xml", text: $vm.newSourceURL)
+                    TextField(
+                        vm.newSourceKind == .githubReleases
+                            ? "owner/repo \(t("或", "or")) https://github.com/owner/repo"
+                            : "https://itch.io/games/free/tag-rpgmaker.xml",
+                        text: $vm.newSourceURL
+                    )
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5, design: .monospaced))
                     TextField(t("标签（如：RPG Maker / VN）", "Tag"), text: $vm.newSourceTag)
@@ -1267,6 +1331,10 @@ struct DiscoverGamesView: View {
             list = list.filter { $0.platforms.contains("macos") }
         case .web:
             list = list.filter { $0.platforms.contains("web") }
+        }
+
+        if !isOnlineMode && vm.showInstalledOnly {
+            list = list.filter { DiscoverLibraryMatcher.matchInstalledGame(for: $0, in: appState.games) != nil }
         }
 
         if !isOnlineMode {

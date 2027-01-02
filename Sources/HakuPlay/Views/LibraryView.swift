@@ -302,6 +302,18 @@ private struct GameCardView: View {
                                 color: runtimeAvailable ? .green : .orange
                             )
                         }
+                        if appState.storeUpdatesByGameID[game.id] != nil {
+                            Button {
+                                appState.openStoreItemFromLibrary(for: game.id)
+                            } label: {
+                                BadgePill(
+                                    text: appState.t("↑ 有新版", "↑ Update"),
+                                    color: .orange
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help(appState.t("前往「发现 / 下载」更新（完整保留存档与设置）", "Go to Discover to update (saves & settings preserved)"))
+                        }
                     }
                 }
             }
@@ -604,8 +616,9 @@ private struct GameIconThumbnail: View {
     @StateObject private var loader = GameIconThumbnailLoader()
 
     var body: some View {
+        let artworkURL = game.preferredArtworkURL
         Group {
-            if let nsImage = loader.image ?? game.iconURL.flatMap({ GameIconCache.shared.cachedImage(for: $0) }) {
+            if let nsImage = loader.image ?? artworkURL.flatMap({ GameIconCache.shared.cachedImage(for: $0) }) {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFill()
@@ -618,8 +631,8 @@ private struct GameIconThumbnail: View {
                 }
             }
         }
-        .onAppear { loader.load(url: game.iconURL) }
-        .onChange(of: game.iconURL) { _, next in loader.load(url: next) }
+        .onAppear { loader.load(url: artworkURL) }
+        .onChange(of: artworkURL) { _, next in loader.load(url: next) }
         .frame(width: 50, height: 50)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))

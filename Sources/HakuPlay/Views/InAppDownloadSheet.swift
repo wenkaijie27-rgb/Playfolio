@@ -27,6 +27,10 @@ public final class InAppWebDownloadCoordinator: NSObject, WKNavigationDelegate, 
     var currentPageURL: URL?
     var currentCoverURL: URL?
     var currentDestinationRoot: URL?
+    var currentSourceGameID: String?
+    var currentSourceVersionTag: String?
+    var currentSourceUpdatedAt: Date?
+    var currentUpdatingGameID: UUID?
     var currentLanguage: AppLanguage = .system
     var onPageStateChanged: ((_ url: URL?, _ title: String?, _ canGoBack: Bool, _ canGoForward: Bool, _ isLoading: Bool) -> Void)?
 
@@ -192,6 +196,10 @@ public final class InAppWebDownloadCoordinator: NSObject, WKNavigationDelegate, 
             coverImageURL: currentCoverURL,
             destinationRootPath: destRoot.path,
             expectedBytes: expected > 0 ? expected : nil,
+            sourceGameID: currentSourceGameID,
+            sourceVersionTag: currentSourceVersionTag,
+            sourceUpdatedAt: currentSourceUpdatedAt,
+            updatingGameID: currentUpdatingGameID,
             cancelHandler: { [weak download] in
                 download?.cancel(nil)
             }
@@ -286,6 +294,10 @@ struct InAppDownloadSheet: View {
     let gameTitle: String
     let coverImageURL: URL?
     let initialDestinationPath: String
+    var sourceGameID: String? = nil
+    var sourceVersionTag: String? = nil
+    var sourceUpdatedAt: Date? = nil
+    var updatingGameID: UUID? = nil
 
     private var lang: AppLanguage { appState.settings.appLanguage }
     private func t(_ zh: String, _ en: String) -> String { L10n.t(zh, en, lang) }
@@ -410,6 +422,10 @@ struct InAppDownloadSheet: View {
             coord.currentPageURL = initialURL
             coord.currentCoverURL = coverImageURL
             coord.currentDestinationRoot = URL(fileURLWithPath: dest, isDirectory: true)
+            coord.currentSourceGameID = sourceGameID
+            coord.currentSourceVersionTag = sourceVersionTag
+            coord.currentSourceUpdatedAt = sourceUpdatedAt
+            coord.currentUpdatingGameID = updatingGameID
             coord.currentLanguage = lang
             coord.onPageStateChanged = { url, _, canBack, canForward, loading in
                 vm.currentHost = url?.host ?? vm.currentHost

@@ -225,6 +225,7 @@ public final class AppState {
     public var hasStoredItchAPIKey: Bool = false
     public var isVerifyingItchKey: Bool = false
     public var itchKeyError: String?
+    public var storeUpdatesByGameID: [UUID: DiscoveredGameItem] = [:]
     private let itchKeyStore: ItchAPIKeyStoring = ItchKeychainStore.shared
     private var discoverSourcePages: [String: Int] = [:]
     public var activeSessions: [RunningSession] = [] {
@@ -683,6 +684,7 @@ public final class AppState {
         }
         games = loaded
         await refreshMissingGamePaths()
+        refreshStoreUpdateBadges()
         if healedAny {
             onMenuBarPinsChanged?()
         }
@@ -3054,17 +3056,33 @@ public final class AppState {
 
     public func addCustomCatalogSource(name: String, kind: GameSourceKind, urlString: String, tag: String) {
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard URL(string: trimmedURL) != nil, !trimmedURL.isEmpty else {
-            bannerError = t("请输入有效的 HTTP/HTTPS 地址", "Please enter a valid HTTP/HTTPS URL.")
-            return
+        let resolvedURLString: String
+        if kind == .githubReleases {
+            guard let normalized = GameSourceParser.normalizeGitHubReleasesEndpoint(trimmedURL) else {
+                bannerError = t("请输入有效的 GitHub 仓库地址（如 owner/repo 或 https://github.com/owner/repo）", "Enter a valid GitHub repo (e.g. owner/repo or https://github.com/owner/repo).")
+                return
+            }
+            resolvedURLString = "https://github.com/\(normalized.repoSlug)"
+        } else {
+            guard URL(string: trimmedURL) != nil, !trimmedURL.isEmpty else {
+                bannerError = t("请输入有效的 HTTP/HTTPS 地址", "Please enter a valid HTTP/HTTPS URL.")
+                return
+            }
+            resolvedURLString = trimmedURL
         }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultName: String = {
+            if kind == .githubReleases, let slug = GameSourceParser.normalizeGitHubReleasesEndpoint(resolvedURLString)?.repoSlug {
+                return slug
+            }
+            return URL(string: resolvedURLString)?.host ?? "Custom Source"
+        }()
         let source = GameCatalogSource(
-            name: cleanName.isEmpty ? (URL(string: trimmedURL)?.host ?? "Custom Source") : cleanName,
+            name: cleanName.isEmpty ? defaultName : cleanName,
             kind: kind,
-            urlString: trimmedURL,
-            summary: trimmedURL,
-            tag: tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Custom" : tag,
+            urlString: resolvedURLString,
+            summary: resolvedURLString,
+            tag: tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (kind == .githubReleases ? "GitHub" : "Custom") : tag,
             isBuiltInPreset: false,
             isEnabled: true
         )
@@ -3138,6 +3156,7 @@ public final class AppState {
         discoveredItems = collected
         canLoadMoreDiscoverItems = anyHasMore
         lastDiscoverRefreshAt = Date()
+        refreshStoreUpdateBadges()
         if !errors.isEmpty {
             sourceFetchError = errors.joined(separator: " · ")
         }
@@ -3204,6 +3223,7 @@ public final class AppState {
             discoveredItems.append(contentsOf: appended)
         }
         canLoadMoreDiscoverItems = anyHasMore
+        refreshStoreUpdateBadges()
         if !errors.isEmpty {
             sourceFetchError = errors.joined(separator: " · ")
         }
@@ -3329,6 +3349,57 @@ public final class AppState {
         }
     }
 
+    // MARK: - Store Update Badges & Cover Backfill (Stage D3)
+
+    public func refreshStoreUpdateBadges() {
+        guard !discoveredItems.isEmpty, !games.isEmpty else {
+            storeUpdatesByGameID = [:]
+            return
+        }
+        var found: [UUID: DiscoveredGameItem] = [:]
+        for item in discoveredItems {
+            guard let installed = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: games) else { continue }
+            if DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: installed) {
+                found[installed.id] = item
+            }
+        }
+        storeUpdatesByGameID = found
+    }
+
+    public func openStoreItemFromLibrary(for gameID: UUID) {
+        selectedSidebar = .discover
+    }
+
+    private func persistCoverImageIfAvailable(from remoteURL: URL?, for gameID: UUID) async -> String? {
+        guard let remoteURL, let scheme = remoteURL.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        let coversDir = saveManager.coversRootURL
+        return await Task.detached(priority: .utility) {
+            var req = URLRequest(url: remoteURL)
+            req.timeoutInterval = 12
+            req.setValue("Mozilla/5.0 Playfolio/0.9", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  !data.isEmpty,
+                  data.count <= 8 * 1024 * 1024 else {
+                return nil
+            }
+            let fm = FileManager.default
+            try? fm.createDirectory(at: coversDir, withIntermediateDirectories: true)
+            let ext = remoteURL.pathExtension.lowercased()
+            let safeExt = ["png", "jpg", "jpeg", "webp", "gif"].contains(ext) ? ext : "img"
+            let dest = coversDir.appendingPathComponent("\(gameID.uuidString).\(safeExt)")
+            do {
+                try data.write(to: dest, options: .atomic)
+                return dest.path
+            } catch {
+                return nil
+            }
+        }.value
+    }
+
     @discardableResult
     public func enqueueDirectDownload(
         url: URL,
@@ -3338,7 +3409,11 @@ public final class AppState {
         coverImageURL: URL? = nil,
         destinationRootPath: String? = nil,
         expectedBytes: Int64? = nil,
-        authHeader: String? = nil
+        authHeader: String? = nil,
+        sourceGameID: String? = nil,
+        sourceVersionTag: String? = nil,
+        sourceUpdatedAt: Date? = nil,
+        updatingGameID: UUID? = nil
     ) -> UUID? {
         let destRoot = effectiveGamesInstallRootURL(overridePath: destinationRootPath)
         switch StorageVolumeInspector.checkSpace(at: destRoot, expectedBytes: expectedBytes ?? 0) {
@@ -3368,7 +3443,11 @@ public final class AppState {
             coverImageURL: coverImageURL,
             destinationRoot: destRoot,
             expectedBytes: expectedBytes,
-            authHeader: authHeader
+            authHeader: authHeader,
+            sourceGameID: sourceGameID,
+            sourceVersionTag: sourceVersionTag,
+            sourceUpdatedAt: sourceUpdatedAt,
+            updatingGameID: updatingGameID
         )
         let label = title ?? fileName ?? url.lastPathComponent
         showToast(t("已加入下载队列：「\(label)」", "Queued download: \"\(label)\""))
@@ -3379,7 +3458,8 @@ public final class AppState {
         game: DiscoveredGameItem,
         gameID: Int,
         upload: DiscoveredGameUploadPreview,
-        destinationRootPath: String? = nil
+        destinationRootPath: String? = nil,
+        updatingGameID: UUID? = nil
     ) async -> Bool {
         guard let uploadID = upload.itchUploadID else {
             bannerError = t("该版本缺少官方上传 ID，请改用「应用内下载 / 选择版本」。", "This build lacks an official upload ID. Use In-App Download instead.")
@@ -3399,7 +3479,11 @@ public final class AppState {
                 coverImageURL: game.coverImageURL,
                 destinationRootPath: destinationRootPath,
                 expectedBytes: upload.sizeBytes,
-                authHeader: resolved.authHeader
+                authHeader: resolved.authHeader,
+                sourceGameID: game.canonicalSourceGameID,
+                sourceVersionTag: game.versionTag,
+                sourceUpdatedAt: game.updatedAtDate ?? game.publishedAtDate,
+                updatingGameID: updatingGameID
             )
             return queued != nil
         } catch {
@@ -3419,6 +3503,7 @@ public final class AppState {
         suggestedTitle: String
     ) async {
         let fm = FileManager.default
+        let taskMeta = downloadManager.tasks.first(where: { $0.id == taskID })
         let ext = archiveURL.pathExtension.lowercased()
         let baseName = GameDownloadManager.sanitizeFileName(archiveURL.deletingPathExtension().lastPathComponent)
         let shortID = String(UUID().uuidString.prefix(6))
@@ -3454,11 +3539,47 @@ public final class AppState {
             }
 
             var lastEntry: GameEntry?
-            for fp in results {
-                let entry = makeGameEntry(from: fp)
-                try await libraryStore.addOrUpdate(entry)
-                lastEntry = entry
+            var didInPlaceUpdate = false
+
+            if let updatingID = taskMeta?.updatingGameID,
+               let fp = results.first {
+                let savedCover = await persistCoverImageIfAvailable(from: taskMeta?.coverImageURL, for: updatingID)
+                if let updated = try? await libraryStore.applyInPlaceUpdate(
+                    id: updatingID,
+                    newRootPath: fp.resolvedRootURL.path,
+                    updatedEngine: fp.engine,
+                    updatedSubEngineDetail: fp.subEngineDetail,
+                    updatedEntryRelativePath: fp.entryRelativePath,
+                    updatedIconRelativePath: fp.iconRelativePath,
+                    sourcePageURL: taskMeta?.pageURL?.absoluteString,
+                    sourceGameID: taskMeta?.sourceGameID,
+                    sourceVersionTag: taskMeta?.sourceVersionTag,
+                    sourceUpdatedAt: taskMeta?.sourceUpdatedAt ?? Date(),
+                    coverImagePath: savedCover
+                ) {
+                    lastEntry = updated
+                    didInPlaceUpdate = true
+                }
             }
+
+            if !didInPlaceUpdate {
+                for fp in results {
+                    var entry = makeGameEntry(from: fp)
+                    if let page = taskMeta?.pageURL?.absoluteString {
+                        entry.sourcePageURL = page
+                    }
+                    entry.sourceGameID = taskMeta?.sourceGameID
+                    entry.sourceVersionTag = taskMeta?.sourceVersionTag
+                    entry.sourceUpdatedAt = taskMeta?.sourceUpdatedAt ?? (taskMeta?.pageURL != nil ? Date() : nil)
+                    if results.count == 1,
+                       let savedCover = await persistCoverImageIfAvailable(from: taskMeta?.coverImageURL, for: entry.id) {
+                        entry.coverImagePath = savedCover
+                    }
+                    try await libraryStore.addOrUpdate(entry)
+                    lastEntry = entry
+                }
+            }
+
             await reloadLibrary()
 
             // Cleanup or preserve original downloaded archive per user preference
@@ -3477,8 +3598,11 @@ public final class AppState {
 
             downloadManager.updateStage(id: taskID, stage: .completed(gameID: lastEntry?.id), progress: 1.0)
             if let last = lastEntry {
+                let message = didInPlaceUpdate
+                    ? t("已更新「\(last.displayTitle)」（已保留存档与兼容配置）", "Updated \"\(last.displayTitle)\" (saves & settings preserved)")
+                    : t("已下载并导入「\(last.displayTitle)」", "Downloaded & imported \"\(last.displayTitle)\"")
                 showToast(
-                    t("已下载并导入「\(last.displayTitle)」", "Downloaded & imported \"\(last.displayTitle)\""),
+                    message,
                     duration: 6.0,
                     actionTitle: t("立即启动", "Play Now")
                 ) { [weak self] in

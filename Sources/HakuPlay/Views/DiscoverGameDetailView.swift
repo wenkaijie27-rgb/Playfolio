@@ -204,11 +204,17 @@ struct DiscoverGameDetailView: View {
             screenshotLightboxSheet
         }
         .sheet(isPresented: $vm.showInAppDownloadSheet) {
+            let installed = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: appState.games)
+            let isUpdate = installed.map { DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: $0) } ?? false
             InAppDownloadSheet(
                 initialURL: item.pageURL,
                 gameTitle: effectiveTitle,
                 coverImageURL: effectiveCover,
-                initialDestinationPath: vm.selectedDestinationPath
+                initialDestinationPath: vm.selectedDestinationPath,
+                sourceGameID: item.canonicalSourceGameID,
+                sourceVersionTag: item.versionTag,
+                sourceUpdatedAt: item.updatedAtDate ?? item.publishedAtDate,
+                updatingGameID: isUpdate ? installed?.id : nil
             )
         }
         .translationTask(vm.appleTaskConfig) { session in
@@ -358,6 +364,8 @@ struct DiscoverGameDetailView: View {
     @ViewBuilder
     private var primaryActionRow: some View {
         let locations = appState.storageLocations()
+        let installedGame = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: appState.games)
+        let updateAvailable = installedGame.map { DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: $0) } ?? false
         let preferredDirectURL = item.directDownloadURL
             ?? effectiveUploads.first(where: { $0.isRecommendedForPlayfolio && $0.directDownloadURL != nil })?.directDownloadURL
             ?? effectiveUploads.first(where: { $0.directDownloadURL != nil })?.directDownloadURL
@@ -387,7 +395,78 @@ struct DiscoverGameDetailView: View {
                 .fixedSize()
             }
 
-            if let directURL = preferredDirectURL {
+            if let installed = installedGame, updateAvailable {
+                HStack(spacing: 10) {
+                    Button {
+                        let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                        if let directURL = preferredDirectURL {
+                            appState.enqueueDirectDownload(
+                                url: directURL,
+                                title: effectiveTitle,
+                                fileName: nil,
+                                pageURL: item.pageURL,
+                                coverImageURL: effectiveCover,
+                                destinationRootPath: dest,
+                                expectedBytes: nil,
+                                authHeader: nil,
+                                sourceGameID: item.canonicalSourceGameID,
+                                sourceVersionTag: item.versionTag,
+                                sourceUpdatedAt: item.updatedAtDate ?? item.publishedAtDate,
+                                updatingGameID: installed.id
+                            )
+                        } else if let itchUpload = preferredItchUpload, let gid = resolvedItchGameID, appState.hasStoredItchAPIKey {
+                            vm.isStartingUploadDownload = true
+                            Task {
+                                _ = await appState.startItchUploadDownload(
+                                    game: item,
+                                    gameID: gid,
+                                    upload: itchUpload,
+                                    destinationRootPath: dest,
+                                    updatingGameID: installed.id
+                                )
+                                vm.isStartingUploadDownload = false
+                            }
+                        } else {
+                            vm.showInAppDownloadSheet = true
+                        }
+                    } label: {
+                        Label(t("更新至新版（保留存档）", "Update (Keep Saves)"), systemImage: "arrow.up.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+
+                    Button {
+                        Task { await appState.launch(installed) }
+                    } label: {
+                        Label(t("启动当前版", "Play Current"), systemImage: "play.fill")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            } else if let installed = installedGame {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await appState.launch(installed) }
+                    } label: {
+                        Label(t("启动游玩", "Play"), systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+
+                    Button {
+                        appState.inspectingGame = installed
+                    } label: {
+                        Label(t("游戏配置", "Configure"), systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        vm.showInAppDownloadSheet = true
+                    } label: {
+                        Label(t("切换版本...", "Other Builds..."), systemImage: "arrow.down.app")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            } else if let directURL = preferredDirectURL {
                 HStack(spacing: 10) {
                     Button {
                         let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
@@ -399,7 +478,11 @@ struct DiscoverGameDetailView: View {
                             coverImageURL: effectiveCover,
                             destinationRootPath: dest,
                             expectedBytes: nil,
-                            authHeader: nil
+                            authHeader: nil,
+                            sourceGameID: item.canonicalSourceGameID,
+                            sourceVersionTag: item.versionTag,
+                            sourceUpdatedAt: item.updatedAtDate ?? item.publishedAtDate,
+                            updatingGameID: nil
                         )
                     } label: {
                         Label(t("一键下载并导入", "Download & Import"), systemImage: "arrow.down.circle.fill")
@@ -422,7 +505,8 @@ struct DiscoverGameDetailView: View {
                                 game: item,
                                 gameID: gid,
                                 upload: itchUpload,
-                                destinationRootPath: dest
+                                destinationRootPath: dest,
+                                updatingGameID: nil
                             )
                             vm.isStartingUploadDownload = false
                         }
@@ -691,6 +775,8 @@ struct DiscoverGameDetailView: View {
             if let dl = upload.directDownloadURL {
                 Button {
                     let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                    let installed = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: appState.games)
+                    let isUpdate = installed.map { DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: $0) } ?? false
                     appState.enqueueDirectDownload(
                         url: dl,
                         title: "\(effectiveTitle) · \(upload.name)",
@@ -699,7 +785,11 @@ struct DiscoverGameDetailView: View {
                         coverImageURL: effectiveCover,
                         destinationRootPath: dest,
                         expectedBytes: upload.sizeBytes,
-                        authHeader: nil
+                        authHeader: nil,
+                        sourceGameID: item.canonicalSourceGameID,
+                        sourceVersionTag: item.versionTag,
+                        sourceUpdatedAt: item.updatedAtDate ?? item.publishedAtDate,
+                        updatingGameID: isUpdate ? installed?.id : nil
                     )
                 } label: {
                     Label(t("下载", "Download"), systemImage: "arrow.down.circle.fill")
@@ -709,13 +799,16 @@ struct DiscoverGameDetailView: View {
             } else if upload.itchUploadID != nil, let gid = vm.detail?.itchGameID ?? item.itchGameID, appState.hasStoredItchAPIKey {
                 Button {
                     let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                    let installed = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: appState.games)
+                    let isUpdate = installed.map { DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: $0) } ?? false
                     vm.isStartingUploadDownload = true
                     Task {
                         _ = await appState.startItchUploadDownload(
                             game: item,
                             gameID: gid,
                             upload: upload,
-                            destinationRootPath: dest
+                            destinationRootPath: dest,
+                            updatingGameID: isUpdate ? installed?.id : nil
                         )
                         vm.isStartingUploadDownload = false
                     }

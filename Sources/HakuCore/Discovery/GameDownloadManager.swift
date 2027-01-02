@@ -219,6 +219,10 @@ public struct GameDownloadTaskItem: Identifiable, Sendable, Hashable {
     public let createdAt: Date
     public var expectedBytes: Int64?
     public var authHeader: String?
+    public var sourceGameID: String?
+    public var sourceVersionTag: String?
+    public var sourceUpdatedAt: Date?
+    public var updatingGameID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -238,7 +242,11 @@ public struct GameDownloadTaskItem: Identifiable, Sendable, Hashable {
         isWebKitManaged: Bool = false,
         createdAt: Date = Date(),
         expectedBytes: Int64? = nil,
-        authHeader: String? = nil
+        authHeader: String? = nil,
+        sourceGameID: String? = nil,
+        sourceVersionTag: String? = nil,
+        sourceUpdatedAt: Date? = nil,
+        updatingGameID: UUID? = nil
     ) {
         self.id = id
         self.title = title
@@ -258,6 +266,10 @@ public struct GameDownloadTaskItem: Identifiable, Sendable, Hashable {
         self.createdAt = createdAt
         self.expectedBytes = expectedBytes
         self.authHeader = authHeader
+        self.sourceGameID = sourceGameID
+        self.sourceVersionTag = sourceVersionTag
+        self.sourceUpdatedAt = sourceUpdatedAt
+        self.updatingGameID = updatingGameID
     }
 }
 
@@ -304,7 +316,11 @@ public final class GameDownloadManager {
         coverImageURL: URL? = nil,
         destinationRoot: URL,
         expectedBytes: Int64? = nil,
-        authHeader: String? = nil
+        authHeader: String? = nil,
+        sourceGameID: String? = nil,
+        sourceVersionTag: String? = nil,
+        sourceUpdatedAt: Date? = nil,
+        updatingGameID: UUID? = nil
     ) -> UUID {
         let id = UUID()
         let cleanName = Self.sanitizeFileName(fileName ?? GameDirectDownloader.sanitizedFileName(from: url))
@@ -328,7 +344,11 @@ public final class GameDownloadManager {
             canResume: true,
             isWebKitManaged: false,
             expectedBytes: expectedBytes,
-            authHeader: authHeader
+            authHeader: authHeader,
+            sourceGameID: sourceGameID,
+            sourceVersionTag: sourceVersionTag,
+            sourceUpdatedAt: sourceUpdatedAt,
+            updatingGameID: updatingGameID
         )
         tasks.insert(item, at: 0)
         drainQueue()
@@ -343,6 +363,10 @@ public final class GameDownloadManager {
         coverImageURL: URL?,
         destinationRootPath: String,
         expectedBytes: Int64? = nil,
+        sourceGameID: String? = nil,
+        sourceVersionTag: String? = nil,
+        sourceUpdatedAt: Date? = nil,
+        updatingGameID: UUID? = nil,
         cancelHandler: @escaping () -> Void
     ) -> UUID {
         let id = UUID()
@@ -362,7 +386,11 @@ public final class GameDownloadManager {
             progress: 0,
             canResume: false,
             isWebKitManaged: true,
-            expectedBytes: expectedBytes
+            expectedBytes: expectedBytes,
+            sourceGameID: sourceGameID,
+            sourceVersionTag: sourceVersionTag,
+            sourceUpdatedAt: sourceUpdatedAt,
+            updatingGameID: updatingGameID
         )
         tasks.insert(item, at: 0)
         webKitCancelHandlers[id] = cancelHandler
