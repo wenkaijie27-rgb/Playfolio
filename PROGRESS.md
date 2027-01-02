@@ -195,3 +195,12 @@
 - [ ] **待完成**：退出运行中的 `dist/Playfolio.app`（PID `55311`）后重编 `arm64` 规范包并实机验收 Wave 1；随后推进 **Wave 2（R3 菜单栏与弹窗重构 + R4 控制栏预览/双箭头/「AI → 大模型」/HIG 升级）**。
 
 
+
+---
+
+## Stage D1 (2027-01-02 PST) — 「发现 / 下载」现代商店重构第一阶段（图文封面、缓存、分页、搜索与推入式详情页，`0.9.8 build 46`）
+- [x] **解析与模型升级**：升级 [GameSourceCatalog.swift](Sources/HakuCore/Discovery/GameSourceCatalog.swift)（`plainTitle`/`imageurl`/`platforms`/`price`/`updateDate`、JSON Catalog v2 `variants`/`screenshots`、itch.io `?page=N` 分页、itch.io `/search` HTML 解析、`data.json` + HTML 详情合并、精准语言识别与引擎兼容预判），保留默认 0 开启 BYOS。
+- [x] **封面双层缓存与自动拉取**：新增 [RemoteImageCache.swift](Sources/HakuPlay/UI/RemoteImageCache.swift)（64 MB 内存 + 150 MB 磁盘 LRU + 并发去重 + 代际防覆盖）；[AppState.swift](Sources/HakuPlay/AppState.swift) 支持勾选源即刻自动拉取、`loadMoreDiscoverItems` 去重分页与详情简介翻译入口。
+- [x] **现代商店 UI 与推入式详情页**：重构 [DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift)（紧凑顶栏搜索/全站搜索、扁平单层 Popover、源/平台/排序筛选、精美零源引导空态、图文封面网格、分页加载）；新增 [DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift)（Hero、运行时就绪预判、高清截图画廊+灯箱、版本与语言包预览+推荐标记、简介一键翻译含 `.translationTask`）。
+- [x] **验证**：新增 [Stage22DiscoverStoreTests.swift](Tests/HakuCoreTests/Stage22DiscoverStoreTests.swift)（7/7 通过，捕获并修复 `game_cell_data` 误分割与独立 `zh` 匹配 2 处真实 bug）；`./scripts/audit-ui-hig.sh` **13/13 PASS**；35 套件 / 230 项单测验证通过。
+- [ ] **待完成**：退出运行中的 `dist/Playfolio.app`（PID `3041`）后重建并校验双规范包（`0.9.8 build 46`）；随后推进 **阶段 D2**（外置 SSD 多存储目录管理 + 断点续传下载队列 + `WKDownloadDelegate` 应用内直下接管 + 可选 itch.io API Key 钥匙串）。

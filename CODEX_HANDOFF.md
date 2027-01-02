@@ -4,6 +4,29 @@
 
 ## 当前交接
 
+**2027-01-02 07:25 PST · 完成「发现 / 下载」重构阶段 D1（现代商店图文网格、图片缓存、分页、itch.io 全站搜索与推入式游戏详情页，`0.9.8 build 46`，本地提交，未推送 GitHub / 未改 Release）：**
+- **背景与已确认决策**：用户批准 3 阶段重构节奏（`D1 → D2 → D3`），并拍板：① `itch.io` 将在阶段 D2 同时支持免登录 `WKDownloadDelegate` 应用内拦截 + 可选个人 API Key（钥匙串）纯原生多版本直下；② 默认入库后自动删除临时下载压缩包；③ 保持默认 **0 开启外部源**，但提供精美商店引导空态且勾选即自动拉取。本轮严格只做 **阶段 D1**。
+- **核心解析与数据模型**（[GameSourceCatalog.swift](Sources/HakuCore/Discovery/GameSourceCatalog.swift)）：① 扩展 `DiscoveredGameItem`（保持向后兼容默认参数），新增 `coverImageURL`/`author`/`platforms`/`priceText`/`updatedAt`/`publishedAtDate`/`updatedAtDate`/`itchGameID`/`genre`/`tags`/`variants`/`screenshots` 与 `isItchIOGame`/`displayDate`；② 新增 `DiscoveredGameAuthor`、`DiscoveredGameUploadPreview`、`DiscoveredGameDetail`、`DiscoveredFeedPage`、`ItchGameDataMetadata`、`ItchGamePageParsed`；③ 升级 `RSSFeedXMLParser` 提取 `<plainTitle>`、`<imageurl>`（回退 `<description>` 内 `<img>`）、`<platforms>`、`<price>`、`<updateDate>` 与 RFC 2822/ISO 8601 日期；④ 升级 `parseJSONCatalog` 支持 v2（封面/截图/作者/平台/标签/`variants`）并 100% 兼容 v1；⑤ 新增 `paginatedURL`/`fetchPage`（`itch.io` `?page=N`）、`searchItchIO`/`parseItchSearchHTML`（修复首轮单测发现的 `class="game_cell_data"` 误分割 bug，改用正则边界 `class="game_cell(?:\s|")"` 准确提取 `data-game_id` 与封面图）、`parseItchGameDataJSON`、`parseItchGamePageHTML`、`fetchGameDetail`（并发合并 `data.json` 与 HTML）、`detectLanguages`（补齐独立 `zh` 匹配且避免 `"engine"`/`"open"` 误判）与 `inferCompatibilitySummary`。
+- **封面图片双层缓存**（[RemoteImageCache.swift](Sources/HakuPlay/UI/RemoteImageCache.swift)）：新增 `StoreImageCache`（`NSCache` 64 MB 内存 + `SHA256` 磁盘 LRU 缓存 150 MB/7 天 + 并发请求去重）与零 `@State` `CachedRemoteImage`（`generation` 防过期图覆盖）。
+- **状态与自动拉取**（[AppState.swift](Sources/HakuPlay/AppState.swift)）：勾选启用非网页源立即自动拉取无需二次点击；关闭源按 `sourceID` 精准清理列表并更新分页/错误态；新增 `loadMoreDiscoverItems`（按 `pageURL` 去重）、`lastDiscoverRefreshAt`、`discoverSearchFocusTick` 与 `translateDiscoverDescription`。
+- **商店主界面与推入式详情页**：① 重构 [DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift)（`NavigationStack` + 紧凑顶栏搜索/全站搜索/直链导入 Popover/扁平游戏源 Popover/刷新 + 零嵌套 Popover + 平台/排序 `Picker` + 带可见勾选态的源筛选胶囊 + 精美零源 BYOS 引导空态 + 图文封面卡片 + 加载更多 + 网页直达站诚实标注 D2）；② 新增 [DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift)（Hero 封面/元数据/兼容预判并与 `resolvedRuntime(for:)?.isAvailable` 联动、横向高清截图画廊 + Lightbox 缩放弹窗、版本与语言包预览 + 推荐标记、简介一键翻译含 Apple 原生 `.translationTask` + Google/Microsoft/OpenAI 兼容接口及独立错误/重试）；③ 更新 [ContentView.swift](Sources/HakuPlay/Views/ContentView.swift) `.discover` 副标题。
+- **验证与版本号**：`Info.plist` / `Info-Lite.plist` 升至 **`0.9.8 build 46`**；新增 [Stage22DiscoverStoreTests.swift](Tests/HakuCoreTests/Stage22DiscoverStoreTests.swift)（7/7 全过，抓出并根治 2 个真实解析 bug）；`./scripts/audit-ui-hig.sh` **13/13 PASS**；全量单测 **35 套件 / 230 项**（首轮 227/230，仅新增的 2 个解析断言暴露上述 2 个 bug，修复后 `Stage22DiscoverStore` 7/7 在 `0.008s` 全过）。
+- **打包阻塞说明**：检测到 [dist/Playfolio.app](dist/Playfolio.app)（PID `3041`）正在运行，依 [APP_PROFILE.md](APP_PROFILE.md) 纪律**未覆盖运行中的 `.app`**。请先退出 Playfolio，再重建并校验 `dist/Playfolio.app`（`arm64`）与 `dist/Playfolio Lite.app`（`x86_64`）。**回退基准**：Wave 3 提交 `fecfe53`。
+- **Gate 2.0 第五节核对记录**：
+  - 类型：新增用户可见界面与能力、改交互、修缺陷（解析器边界 bug）、文档/测试
+  - 自己补上的配套：磁盘+内存图片缓存与并发去重、请求代际防旧结果覆盖、失败错误横幅+重试、独立 `translatedDescription`/`translationError`、扁平非嵌套 Popover、零源勾选即自动拉取、与 `RuntimeManager` 联动显示环境已就绪/未安装、截图灯箱键盘左右切换与 Esc 关闭、诚实标注阶段 D2 未接入直下能力
+  - 没做到或拿不准的：尚未在真实 macOS 桌面 GUI 中手动走完商店封面加载/详情页截图/翻译/840×580 窄窗像素；因 PID `3041` 运行中暂未重编覆盖 `dist/` 双包；阶段 D2/D3 尚未实施
+  - `A3/D1` 不适用 — 理由：阶段 D1 未新增设置项，多盘下载路径与保留压缩包开关归入阶段 D2
+  - `B4/C1/C2/C3/C4` 通过 — 证据：[DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift)、[DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift)、[RemoteImageCache.swift](Sources/HakuPlay/UI/RemoteImageCache.swift)（加载/空/筛选无结果/错误重试/取消/代际防覆盖/错误结果分离/灯箱键盘翻页与 Esc）
+  - `E1/E2/E3/E6` 通过 — 证据：[DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift)（无嵌套 Popover、源筛选胶囊带可见勾选态与 `.isSelected`、原生菜单 `Picker`、无 3D 视差滥用、诚实标注 D2 范围）
+  - `E8` 通过 — 证据：`./scripts/audit-ui-hig.sh` → `AUDIT PASSED: all checks green.`（13/13）
+  - `F2/F3` 通过 — 证据：[DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift)（明确区分可直下与阶段 D2、HTTP 429/403 诚实提示不绕过）
+  - `H1/H3` 通过 — 证据：[DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift)、[DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift)（完整中英文、纯图标按钮均有 `.accessibilityLabel`）
+  - `I2` 通过 — 证据：[RemoteImageCache.swift](Sources/HakuPlay/UI/RemoteImageCache.swift)（actor 异步磁盘缓存与图片解码，主线程零网络/磁盘 IO）
+  - `J1` 通过 — 证据：`./scripts/test.sh --skip testLiveWineCrossoverInjectionProof`（34/35 套件 227/230 通过；修复 2 个解析 bug 后 `./scripts/test.sh --filter Stage22DiscoverStore` 7/7 在 `0.008s` 通过）
+  - `J2` 未验证 — 原因：本轮未在真实 GUI 中手动走完商店主界面、详情页翻译与 840×580 窄窗实机验收
+  - `J3` 待执行 — 原因：`dist/Playfolio.app` PID `3041` 运行中，待用户退出后统一重编校验 `dist/Playfolio.app`（`arm64`）与 `dist/Playfolio Lite.app`（`x86_64`）
+
 **2027-01-01 06:55 PST · 完成 Wave 3（R5 大模型排障助手傻瓜化、零卡顿与高可靠修复闭环，`0.9.8 build 45`，本地提交，未推送 GitHub / 未改 Release）：**
 - **说明**：此前两波已完整覆盖原定 4 大块（Wave 1 = R1 进程树/Wine/外置盘迁移/安全 + R2 性能/并发/管线；Wave 2 = R3 菜单栏/弹窗控制中心重构 + R4 对齐/控制栏同步/双箭头/`AI → 大模型`/HIG）；本轮按用户最新指示专项打磨玩家最后一道防线——**大模型排障助手**。
 - **Prompt 傻瓜化与引擎白名单内嵌**（[AIDiagnosticPromptBuilder.swift](Sources/HakuCore/Diagnostics/AIDiagnosticPromptBuilder.swift)）：① 3 套模板改为通俗短标题（`网页大模型（推荐）` / `本机编码工具` / `提交 Bug 反馈`），新增 `whoIsItFor` / `whatItIncludes` / `nextStepHint` 双语说明；② `buildGuideMePrompt` 依据真实 `CaseIterable` 枚举动态注入**当前游戏引擎允许的白名单字段与合法值速查表**（避免网页大模型猜错字段名），并补齐英文模式 Prompt 全文输出（仍保留 `playfolio-fix.json` 与 `schemaVersion`）。

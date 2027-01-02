@@ -212,9 +212,14 @@ public final class AppState {
     // BYOS Game Discovery & Direct URL Download
     public var discoveredItems: [DiscoveredGameItem] = []
     public var isFetchingSources: Bool = false
+    public var isLoadingMoreSources: Bool = false
+    public var canLoadMoreDiscoverItems: Bool = false
+    public var lastDiscoverRefreshAt: Date?
     public var sourceFetchError: String?
+    public var discoverSearchFocusTick: Int = 0
     public var directDownloadProgress: Double?
     public var directDownloadDetail: String = ""
+    private var discoverSourcePages: [String: Int] = [:]
     public var activeSessions: [RunningSession] = [] {
         didSet {
             syncTelemetrySessions()
@@ -2999,8 +3004,23 @@ public final class AppState {
     public func toggleCatalogSource(id: String) {
         guard let idx = settings.catalogSources.firstIndex(where: { $0.id == id }) else { return }
         settings.catalogSources[idx].isEnabled.toggle()
-        if !settings.catalogSources.contains(where: { $0.isEnabled && $0.kind != .webPortal }) {
-            discoveredItems.removeAll()
+        let toggledSource = settings.catalogSources[idx]
+
+        if toggledSource.isEnabled {
+            if toggledSource.kind != .webPortal {
+                Task { [weak self] in
+                    await self?.refreshEnabledSources()
+                }
+            }
+        } else {
+            discoverSourcePages[id] = nil
+            discoveredItems.removeAll { $0.sourceID == id }
+            if !settings.catalogSources.contains(where: { $0.isEnabled && $0.kind != .webPortal }) {
+                discoveredItems.removeAll()
+                canLoadMoreDiscoverItems = false
+                sourceFetchError = nil
+                lastDiscoverRefreshAt = nil
+            }
         }
     }
 
@@ -3026,14 +3046,22 @@ public final class AppState {
 
     public func removeCatalogSource(id: String) {
         settings.catalogSources.removeAll { $0.id == id && !$0.isBuiltInPreset }
+        discoverSourcePages[id] = nil
         discoveredItems.removeAll { $0.sourceID == id }
+        if !settings.catalogSources.contains(where: { $0.isEnabled && $0.kind != .webPortal }) {
+            canLoadMoreDiscoverItems = false
+            sourceFetchError = nil
+        }
     }
 
     public func refreshEnabledSources() async {
         let feedSources = settings.catalogSources.filter { $0.isEnabled && $0.kind != .webPortal }
         guard !feedSources.isEmpty else {
             discoveredItems = []
+            discoverSourcePages = [:]
+            canLoadMoreDiscoverItems = false
             sourceFetchError = nil
+            lastDiscoverRefreshAt = nil
             return
         }
 
@@ -3042,33 +3070,120 @@ public final class AppState {
         defer { isFetchingSources = false }
 
         var collected: [DiscoveredGameItem] = []
+        var seenURLs: Set<String> = []
         var errors: [String] = []
+        var anyHasMore = false
+        var nextPages: [String: Int] = [:]
 
-        await withTaskGroup(of: (String, Result<[DiscoveredGameItem], Error>).self) { group in
+        await withTaskGroup(of: (String, String, Result<DiscoveredFeedPage, Error>).self) { group in
             for src in feedSources {
                 group.addTask {
                     do {
-                        let items = try await GameSourceParser.fetchItems(for: src)
-                        return (src.name, .success(items))
+                        let page = try await GameSourceParser.fetchPage(for: src, page: 1)
+                        return (src.id, src.name, .success(page))
                     } catch {
-                        return (src.name, .failure(error))
+                        return (src.id, src.name, .failure(error))
                     }
                 }
             }
-            for await (name, result) in group {
+            for await (srcID, name, result) in group {
                 switch result {
-                case .success(let items):
-                    collected.append(contentsOf: items)
+                case .success(let page):
+                    nextPages[srcID] = page.page
+                    if page.hasMore { anyHasMore = true }
+                    for item in page.items {
+                        if seenURLs.insert(item.pageURL.absoluteString).inserted {
+                            collected.append(item)
+                        }
+                    }
                 case .failure(let err):
-                    errors.append("\(name): \(err.localizedDescription)")
+                    if let sourceErr = err as? GameSourceError {
+                        errors.append("\(name): \(sourceErr.localizedDescription(lang))")
+                    } else {
+                        errors.append("\(name): \(err.localizedDescription)")
+                    }
                 }
             }
         }
 
+        discoverSourcePages = nextPages
         discoveredItems = collected
+        canLoadMoreDiscoverItems = anyHasMore
+        lastDiscoverRefreshAt = Date()
         if !errors.isEmpty {
             sourceFetchError = errors.joined(separator: " · ")
         }
+    }
+
+    public func loadMoreDiscoverItems() async {
+        guard !isFetchingSources && !isLoadingMoreSources && canLoadMoreDiscoverItems else { return }
+        let eligibleSources = settings.catalogSources.filter { src in
+            guard src.isEnabled && src.kind != .webPortal else { return false }
+            let nextPage = (discoverSourcePages[src.id] ?? 1) + 1
+            return GameSourceParser.paginatedURL(for: src, page: nextPage) != nil
+        }
+        guard !eligibleSources.isEmpty else {
+            canLoadMoreDiscoverItems = false
+            return
+        }
+
+        isLoadingMoreSources = true
+        defer { isLoadingMoreSources = false }
+
+        var existingURLs = Set(discoveredItems.map { $0.pageURL.absoluteString })
+        var appended: [DiscoveredGameItem] = []
+        var anyHasMore = false
+        var errors: [String] = []
+
+        let pagesSnapshot = discoverSourcePages
+        await withTaskGroup(of: (String, String, Result<DiscoveredFeedPage, Error>).self) { group in
+            for src in eligibleSources {
+                let nextPage = (pagesSnapshot[src.id] ?? 1) + 1
+                group.addTask {
+                    do {
+                        let page = try await GameSourceParser.fetchPage(for: src, page: nextPage)
+                        return (src.id, src.name, .success(page))
+                    } catch {
+                        return (src.id, src.name, .failure(error))
+                    }
+                }
+            }
+            for await (srcID, name, result) in group {
+                switch result {
+                case .success(let page):
+                    discoverSourcePages[srcID] = page.page
+                    var newCount = 0
+                    for item in page.items {
+                        if existingURLs.insert(item.pageURL.absoluteString).inserted {
+                            appended.append(item)
+                            newCount += 1
+                        }
+                    }
+                    if page.hasMore && newCount > 0 {
+                        anyHasMore = true
+                    }
+                case .failure(let err):
+                    if let sourceErr = err as? GameSourceError {
+                        errors.append("\(name): \(sourceErr.localizedDescription(lang))")
+                    } else {
+                        errors.append("\(name): \(err.localizedDescription)")
+                    }
+                }
+            }
+        }
+
+        if !appended.isEmpty {
+            discoveredItems.append(contentsOf: appended)
+        }
+        canLoadMoreDiscoverItems = anyHasMore
+        if !errors.isEmpty {
+            sourceFetchError = errors.joined(separator: " · ")
+        }
+    }
+
+    public func translateDiscoverDescription(_ text: String) async throws -> OnlineTranslationResult {
+        let translator = UnifiedOnlineTranslator(settings: translationSettings)
+        return try await translator.translate(text, sourceOverride: .auto)
     }
 
     public func downloadAndImportDirectURL(_ urlString: String) {

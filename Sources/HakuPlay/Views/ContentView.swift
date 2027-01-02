@@ -377,8 +377,8 @@ struct ContentView: View {
             )
         case .discover:
             return appState.t(
-                "自带源（默认零启用）与直链压缩包导入",
-                "Bring Your Own Source & direct archive URL import"
+                "自带源（默认零启用）、图文详情与直链导入",
+                "BYOS storefront, artwork details & direct URL import"
             )
         case .runtimes:
             return appState.t(
