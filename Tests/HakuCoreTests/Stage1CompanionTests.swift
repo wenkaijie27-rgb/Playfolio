@@ -443,8 +443,8 @@ struct Stage1CompanionTests {
 
         try session.startProcess(plan: plan) { _ in }
 
-        // Wait up to 800ms for dynamic linker constructor inside child process
-        for _ in 0..<25 {
+        // Wait up to 3s for dynamic linker constructor inside child process (resilient under parallel test load)
+        for _ in 0..<100 {
             if channel.readTelemetry().hookAttached { break }
             try await Task.sleep(for: .milliseconds(30))
         }

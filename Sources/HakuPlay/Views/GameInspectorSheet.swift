@@ -189,6 +189,12 @@ struct GameInspectorSheet: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            Button(t("移动至其他磁盘...", "Move Drive...")) {
+                                appState.moveGameFolderToAnotherLocation(for: model.draft)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(pathMissing || appState.runningSession(for: model.draft.id) != nil)
                             Button(t("在 Finder 显示", "Reveal")) {
                                 NSWorkspace.shared.activateFileViewerSelecting([model.draft.rootURL])
                             }

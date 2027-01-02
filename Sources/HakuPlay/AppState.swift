@@ -691,6 +691,19 @@ public final class AppState {
     }
 
     public func refreshMissingGamePaths() async {
+        // Attempt zero-config two-tier auto-healing first (file-ID bookmark + mounted SSD unambiguous scan)
+        let searchRoots = gatherAutoHealSearchRoots()
+        let healed = (try? await libraryStore.autoHealMissingPaths(searchRoots: searchRoots)) ?? []
+        if !healed.isEmpty {
+            games = await libraryStore.games()
+            let first = healed[0].displayTitle
+            if healed.count == 1 {
+                showToast(t("已自动找回移动后的游戏位置：「\(first)」", "Automatically relocated \"\(first)\""))
+            } else {
+                showToast(t("已自动找回 \(healed.count) 款移动后的游戏位置", "Automatically relocated \(healed.count) moved game(s)"))
+            }
+        }
+
         let snapshot = games.map { ($0.id, $0.rootPath) }
         let missing = await Task.detached(priority: .utility) { () -> Set<UUID> in
             let fm = FileManager.default
@@ -704,6 +717,115 @@ public final class AppState {
         }.value
         if missingGamePaths != missing {
             missingGamePaths = missing
+        }
+    }
+
+    public func gatherAutoHealSearchRoots() -> [URL] {
+        var roots: [URL] = [builtInGamesRootURL(), effectiveGamesInstallRootURL()]
+        for raw in settings.savedGameStoragePaths {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                roots.append(URL(fileURLWithPath: trimmed, isDirectory: true))
+            }
+        }
+        for ext in StorageVolumeInspector.discoverMountedExternalVolumes() {
+            let suggestedURL = URL(fileURLWithPath: ext.path, isDirectory: true)
+            roots.append(suggestedURL)
+            roots.append(suggestedURL.deletingLastPathComponent())
+        }
+        var seen: Set<String> = []
+        return roots.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+
+    public func registerSavedStoragePath(_ path: String) {
+        let std = URL(fileURLWithPath: path).standardizedFileURL.path
+        let builtIn = builtInGamesRootURL().standardizedFileURL.path
+        guard std != builtIn, !std.isEmpty else { return }
+        if !settings.savedGameStoragePaths.contains(std) {
+            recordSettingsChange(scope: .general, titleZh: "记住外置游戏存储位置", titleEn: "Save Game Storage Location") {
+                settings.savedGameStoragePaths.append(std)
+            }
+        }
+    }
+
+    public func pickCustomStorageFolderForSelection(onSelected: @escaping @MainActor (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = t("选择游戏安装目录", "Choose Games Install Folder")
+        panel.prompt = t("使用此目录", "Use This Folder")
+        panel.message = t("选择用于存放新下载游戏的文件夹（支持外置 SSD，自动保存为常用位置）", "Choose a folder for downloaded games (external SSD supported; saved for reuse)")
+        FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in
+            guard let self, response == .OK, let url = urls.first else { return }
+            let std = url.standardizedFileURL.path
+            self.registerSavedStoragePath(std)
+            onSelected(std)
+        }
+    }
+
+    public func moveGameFolderToAnotherLocation(for game: GameEntry) {
+        guard runningSession(for: game.id) == nil else {
+            bannerError = t("请先停止运行中的游戏，再移动其目录。", "Stop the running game before moving its folder.")
+            return
+        }
+        guard FileManager.default.fileExists(atPath: game.rootPath) else {
+            relocateGameFolder(for: game)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = t("移动游戏至其他磁盘", "Move Game to Another Drive")
+        panel.prompt = t("移动到此目录", "Move Here")
+        panel.message = t("选择目标父目录，Playfolio 会安全复制、更新路径与文件书签，并将旧目录移至废纸篓（完整保留存档与配置）。", "Pick a target parent folder. Playfolio copies safely, updates path & bookmark, and trashes the old copy (saves & settings preserved).")
+        FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in
+            guard let self, response == .OK, let parentURL = urls.first else { return }
+            Task { await self.performMoveGame(game, toParent: parentURL) }
+        }
+    }
+
+    private func performMoveGame(_ game: GameEntry, toParent parentURL: URL) async {
+        let srcURL = game.rootURL.standardizedFileURL
+        let folderName = srcURL.lastPathComponent
+        let destURL = parentURL.standardizedFileURL.appendingPathComponent(folderName, isDirectory: true)
+        guard srcURL.path != destURL.path else { return }
+        guard !destURL.path.hasPrefix(srcURL.path + "/") else {
+            bannerError = t("不能将游戏目录移动到它自己的子目录内。", "Cannot move a game folder into its own subfolder.")
+            return
+        }
+        guard !FileManager.default.fileExists(atPath: destURL.path) else {
+            bannerError = t("目标位置已存在同名目录：\(destURL.path)", "A folder with the same name already exists at \(destURL.path)")
+            return
+        }
+
+        isBusy = true
+        busyMessage = t("正在安全移动「\(game.displayTitle)」至 \(parentURL.lastPathComponent)...", "Moving \"\(game.displayTitle)\" to \(parentURL.lastPathComponent)...")
+        defer { isBusy = false; busyMessage = "" }
+
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                let fm = FileManager.default
+                try fm.copyItem(at: srcURL, to: destURL)
+                guard fm.fileExists(atPath: destURL.path) else {
+                    throw NSError(domain: "Playfolio", code: 1, userInfo: [NSLocalizedDescriptionKey: "Copied directory missing after transfer."])
+                }
+            }.value
+
+            try await libraryStore.relocateGame(
+                id: game.id,
+                newRootPath: destURL.path,
+                preserveExistingEntryIfMissing: true
+            )
+            // Move old folder to Trash safely (reversible!)
+            try? FileManager.default.trashItem(at: srcURL, resultingItemURL: nil)
+            await reloadLibrary()
+            showToast(t("已将「\(game.displayTitle)」移动至 \(parentURL.lastPathComponent)（旧目录已移入废纸篓）", "Moved \"\(game.displayTitle)\" to \(parentURL.lastPathComponent) (old copy moved to Trash)"))
+        } catch {
+            bannerError = error.localizedDescription
         }
     }
 
@@ -1233,7 +1355,8 @@ public final class AppState {
             iconRelativePath: result.iconRelativePath,
             encodingPreference: result.suggestedEncoding,
             mtoolDictionaryPath: hasMTool ? mtoolPath.path : nil,
-            warnings: result.warnings
+            warnings: result.warnings,
+            rootBookmarkData: GameEntry.createBookmarkData(for: result.resolvedRootURL)
         )
     }
 
@@ -1249,20 +1372,30 @@ public final class AppState {
 
     // MARK: - Launch & Session Management
 
-    public func launch(_ game: GameEntry) async {
+    public func launch(_ requestedGame: GameEntry) async {
         do {
-            // Check path existence FIRST before creating any save/config dir, SHM channel, or Wine inspection!
-            guard FileManager.default.fileExists(atPath: game.rootPath) else {
+            // Check path existence FIRST (attempting zero-config auto-heal before alerting user!)
+            var launchGame = requestedGame
+            if !FileManager.default.fileExists(atPath: launchGame.rootPath) {
+                let healed = (try? await libraryStore.autoHealMissingPaths(searchRoots: gatherAutoHealSearchRoots())) ?? []
+                if let match = healed.first(where: { $0.id == launchGame.id }) {
+                    launchGame = match
+                    games = await libraryStore.games()
+                    showToast(t("已自动找回移动后的游戏位置：「\(launchGame.displayTitle)」", "Auto-relocated \"\(launchGame.displayTitle)\""))
+                }
+            }
+            guard FileManager.default.fileExists(atPath: launchGame.rootPath) else {
                 await refreshMissingGamePaths()
-                let isExternal = game.rootPath.hasPrefix("/Volumes/")
+                let isExternal = launchGame.rootPath.hasPrefix("/Volumes/")
                 let msg = isExternal
-                    ? t("找不到「\(game.displayTitle)」所在的外置磁盘路径，请插入磁盘或重新定位目录。", "External volume path for \"\(game.displayTitle)\" is unavailable. Reconnect the drive or relocate the folder.")
-                    : t("找不到「\(game.displayTitle)」的游戏目录（可能已被移动或重命名）。", "Game folder for \"\(game.displayTitle)\" could not be found (it may have been moved or renamed).")
+                    ? t("找不到「\(launchGame.displayTitle)」所在的外置磁盘路径，请插入磁盘或重新定位目录。", "External volume path for \"\(launchGame.displayTitle)\" is unavailable. Reconnect the drive or relocate the folder.")
+                    : t("找不到「\(launchGame.displayTitle)」的游戏目录（可能已被移动或重命名）。", "Game folder for \"\(launchGame.displayTitle)\" could not be found (it may have been moved or renamed).")
                 showToast(msg, actionTitle: t("重新定位...", "Relocate...")) { [weak self] in
-                    self?.relocateGameFolder(for: game)
+                    self?.relocateGameFolder(for: launchGame)
                 }
                 return
             }
+            let game = launchGame
 
             // Silently refresh built-in Demo RPG assets (e.g. HP / Audio / NoClip) if upgraded from an older build
             _ = DemoGameBuilder().upgradeDemoGameIfNeeded(at: game.rootURL)

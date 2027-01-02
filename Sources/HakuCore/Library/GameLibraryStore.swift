@@ -66,10 +66,14 @@ public actor GameLibraryStore {
     }
 
     public func addOrUpdate(_ entry: GameEntry) throws {
-        if let index = state.games.firstIndex(where: { $0.id == entry.id || $0.rootPath == entry.rootPath }) {
-            state.games[index] = entry
+        var mutable = entry
+        if mutable.rootBookmarkData == nil {
+            mutable.rootBookmarkData = GameEntry.createBookmarkData(for: mutable.rootURL)
+        }
+        if let index = state.games.firstIndex(where: { $0.id == mutable.id || $0.rootPath == mutable.rootPath }) {
+            state.games[index] = mutable
         } else {
-            state.games.append(entry)
+            state.games.append(mutable)
         }
         try persist()
     }
@@ -111,6 +115,9 @@ public actor GameLibraryStore {
         }
         if let updatedIconRelativePath {
             entry.iconRelativePath = updatedIconRelativePath
+        }
+        if let bookmark = GameEntry.createBookmarkData(for: URL(fileURLWithPath: newRoot)) {
+            entry.rootBookmarkData = bookmark
         }
         state.games[index] = entry
         try persist()
@@ -175,9 +182,122 @@ public actor GameLibraryStore {
         if let coverImagePath, !coverImagePath.isEmpty {
             entry.coverImagePath = coverImagePath
         }
+        if let bookmark = GameEntry.createBookmarkData(for: URL(fileURLWithPath: newRoot)) {
+            entry.rootBookmarkData = bookmark
+        }
         state.games[index] = entry
         try persist()
         return entry
+    }
+
+    /// Two-tier automatic path recovery for games moved or renamed outside Playfolio:
+    /// 1) Same-volume macOS file-ID Bookmark resolution (zero-scan, works across renames & nested moves)
+    /// 2) Cross-volume unambiguous folder name + entry-file match inside known storage roots
+    @discardableResult
+    public func autoHealMissingPaths(searchRoots: [URL], fm: FileManager = .default) throws -> [GameEntry] {
+        var healed: [GameEntry] = []
+
+        for idx in state.games.indices {
+            var entry = state.games[idx]
+            let currentStdPath = URL(fileURLWithPath: entry.rootPath).standardizedFileURL.path
+            if fm.fileExists(atPath: currentStdPath) {
+                if entry.rootBookmarkData == nil,
+                   let freshBookmark = GameEntry.createBookmarkData(for: URL(fileURLWithPath: currentStdPath)) {
+                    entry.rootBookmarkData = freshBookmark
+                    state.games[idx] = entry
+                }
+                continue
+            }
+
+            // Tier 1: File-ID Bookmark resolution
+            if let bookmarkData = entry.rootBookmarkData {
+                var isStale = false
+                if let resolved = try? URL(
+                    resolvingBookmarkData: bookmarkData,
+                    options: [.withoutUI, .withoutMounting],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &isStale
+                ) {
+                    let resolvedPath = resolved.standardizedFileURL.path
+                    var isDir: ObjCBool = false
+                    if resolvedPath != currentStdPath,
+                       fm.fileExists(atPath: resolvedPath, isDirectory: &isDir),
+                       isDir.boolValue {
+                        remapInnerMToolPath(&entry, from: currentStdPath, to: resolvedPath)
+                        entry.rootPath = resolvedPath
+                        if isStale, let fresh = GameEntry.createBookmarkData(for: resolved) {
+                            entry.rootBookmarkData = fresh
+                        }
+                        state.games[idx] = entry
+                        healed.append(entry)
+                        continue
+                    }
+                }
+            }
+
+            // Tier 2: Cross-volume unambiguous folder match inside searchRoots (depth 0 & depth 1)
+            let folderName = URL(fileURLWithPath: currentStdPath).lastPathComponent
+            guard !folderName.isEmpty && folderName != "/" else { continue }
+            var candidates: Set<String> = []
+            for root in searchRoots {
+                let rootStd = root.standardizedFileURL
+                guard fm.fileExists(atPath: rootStd.path) else { continue }
+                let direct = rootStd.appendingPathComponent(folderName, isDirectory: true).standardizedFileURL
+                if isValidCandidate(direct, entryRelativePath: entry.entryRelativePath, fm: fm) {
+                    candidates.insert(direct.path)
+                }
+                if let children = try? fm.contentsOfDirectory(
+                    at: rootStd,
+                    includingPropertiesForKeys: [.isDirectoryKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for child in children {
+                        let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                        guard isDir else { continue }
+                        let nested = child.appendingPathComponent(folderName, isDirectory: true).standardizedFileURL
+                        if isValidCandidate(nested, entryRelativePath: entry.entryRelativePath, fm: fm) {
+                            candidates.insert(nested.path)
+                        }
+                    }
+                }
+            }
+
+            if candidates.count == 1, let healedPath = candidates.first {
+                remapInnerMToolPath(&entry, from: currentStdPath, to: healedPath)
+                entry.rootPath = healedPath
+                entry.rootBookmarkData = GameEntry.createBookmarkData(for: URL(fileURLWithPath: healedPath))
+                state.games[idx] = entry
+                healed.append(entry)
+            }
+        }
+
+        if !healed.isEmpty {
+            try persist()
+        }
+        return healed
+    }
+
+    private func remapInnerMToolPath(_ entry: inout GameEntry, from oldRoot: String, to newRoot: String) {
+        guard let mtool = entry.mtoolDictionaryPath, !mtool.isEmpty else { return }
+        let stdMTool = URL(fileURLWithPath: mtool).standardizedFileURL.path
+        if stdMTool == oldRoot {
+            entry.mtoolDictionaryPath = newRoot
+        } else if stdMTool.hasPrefix(oldRoot + "/") {
+            let rel = String(stdMTool.dropFirst(oldRoot.count + 1))
+            entry.mtoolDictionaryPath = URL(fileURLWithPath: newRoot).appendingPathComponent(rel).path
+        }
+    }
+
+    private func isValidCandidate(_ candidate: URL, entryRelativePath: String?, fm: FileManager) -> Bool {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        if let rel = entryRelativePath, !rel.isEmpty {
+            let entryFile = candidate.appendingPathComponent(rel).path
+            return fm.fileExists(atPath: entryFile)
+        }
+        return true
     }
 
     /// Batch-relocates every game whose `rootPath` starts with `oldPrefix` and whose mapped folder exists under `newPrefix`.

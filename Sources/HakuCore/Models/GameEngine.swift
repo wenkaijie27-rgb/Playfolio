@@ -507,6 +507,7 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
     public var sourceVersionTag: String?
     public var sourceUpdatedAt: Date?
     public var coverImagePath: String?
+    public var rootBookmarkData: Data?
     public var isFavorite: Bool
     public var playTimeSeconds: TimeInterval
     public var lastPlayedAt: Date?
@@ -540,6 +541,7 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
         sourceVersionTag: String? = nil,
         sourceUpdatedAt: Date? = nil,
         coverImagePath: String? = nil,
+        rootBookmarkData: Data? = nil,
         isFavorite: Bool = false,
         playTimeSeconds: TimeInterval = 0,
         lastPlayedAt: Date? = nil,
@@ -572,6 +574,7 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
         self.sourceVersionTag = sourceVersionTag
         self.sourceUpdatedAt = sourceUpdatedAt
         self.coverImagePath = coverImagePath
+        self.rootBookmarkData = rootBookmarkData
         self.isFavorite = isFavorite
         self.playTimeSeconds = playTimeSeconds
         self.lastPlayedAt = lastPlayedAt
@@ -605,6 +608,15 @@ public struct GameEntry: Identifiable, Codable, Sendable, Hashable {
             return URL(fileURLWithPath: coverImagePath)
         }
         return iconURL
+    }
+
+    public static func createBookmarkData(for url: URL) -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try? url.standardizedFileURL.bookmarkData(
+            options: [],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
     }
 
     /// Returns only warnings relevant to the currently selected backend, hiding legacy fallback hints once resolved.

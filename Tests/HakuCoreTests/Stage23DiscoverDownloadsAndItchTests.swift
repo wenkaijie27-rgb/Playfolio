@@ -127,11 +127,16 @@ struct Stage23DiscoverDownloadsAndItchTests {
             savedPaths: [tempDir.path],
             builtInDefaultURL: tempDir
         )
-        #expect(list.count == 2)
-        #expect(list[0].isBuiltInDefault)
-        #expect(list[0].isMounted)
-        #expect(!list[1].isMounted)
-        #expect(list[1].isExternal)
+        let configured = list.filter { !$0.isAutoDiscovered }
+        #expect(configured.count == 2)
+        #expect(configured[0].isBuiltInDefault)
+        #expect(configured[0].isMounted)
+        #expect(!configured[1].isMounted)
+        #expect(configured[1].isExternal)
+        for autoVol in list where autoVol.isAutoDiscovered {
+            #expect(autoVol.isExternal)
+            #expect(autoVol.isMounted)
+        }
 
         let unmountedCheck = StorageVolumeInspector.checkSpace(
             at: URL(fileURLWithPath: "/Volumes/__Playfolio_Unmounted_Drive__/Games"),

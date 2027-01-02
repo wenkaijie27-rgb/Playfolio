@@ -165,7 +165,7 @@ struct DiscoverGameDetailView: View {
         .macOSScrollGutter(leading: 20, trailing: 22, top: 16, bottom: 32)
         .navigationTitle(effectiveTitle)
         .toolbar {
-            ToolbarItemGroup(placement: .automatic) {
+            ToolbarItem(placement: .automatic) {
                 Button {
                     vm.load(item: item, lang: lang, force: true)
                 } label: {
@@ -177,8 +177,12 @@ struct DiscoverGameDetailView: View {
                 }
                 .disabled(vm.isLoading)
                 .help(t("重新拉取最新截图、简介与版本信息", "Reload screenshots, description, and uploads"))
+            }
 
-                Link(destination: item.pageURL) {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    NSWorkspace.shared.open(item.pageURL)
+                } label: {
                     Label(t("打开原页", "Open Page"), systemImage: "arrow.up.right.square")
                 }
                 .help(t("在默认浏览器中打开官方游戏页面", "Open official game page in browser"))
@@ -363,7 +367,6 @@ struct DiscoverGameDetailView: View {
 
     @ViewBuilder
     private var primaryActionRow: some View {
-        let locations = appState.storageLocations()
         let installedGame = DiscoverLibraryMatcher.matchInstalledGame(for: item, in: appState.games)
         let updateAvailable = installedGame.map { DiscoverLibraryMatcher.hasAvailableUpdate(item: item, installed: $0) } ?? false
         let preferredDirectURL = item.directDownloadURL
@@ -374,25 +377,12 @@ struct DiscoverGameDetailView: View {
         let resolvedItchGameID = vm.detail?.itchGameID ?? item.itchGameID
 
         VStack(alignment: .leading, spacing: 8) {
-            // Install destination selector (external SSD first-class citizen)
+            // Install destination selector (auto-discovers external SSDs + inline folder picker)
             HStack(spacing: 6) {
-                Image(systemName: "externaldrive.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 Text(t("安装至：", "Install to:"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Picker("", selection: $vm.selectedDestinationPath) {
-                    ForEach(locations) { loc in
-                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? (loc.isMounted ? "" : " · \(t("离线", "Offline"))")
-                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in Default") : loc.displayName
-                        Text("\(name)\(free)").tag(loc.path)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
+                StorageDestinationMenu(selectedPath: $vm.selectedDestinationPath)
             }
 
             if let installed = installedGame, updateAvailable {
@@ -735,6 +725,13 @@ struct DiscoverGameDetailView: View {
                             .padding(.vertical, 1.5)
                             .background(Color.green.opacity(0.18), in: Capsule())
                             .foregroundStyle(.green)
+                    } else if upload.isExtraAsset {
+                        Text(t("附带文件", "Extra"))
+                            .font(.system(size: 9.5, weight: .medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .foregroundStyle(.secondary)
                     }
                 }
 

@@ -161,11 +161,14 @@ struct Stage24DiscoverDeepLinkageAndGitHubTests {
         #expect(rel.author == "indie-dev")
         #expect(rel.canonicalSourceGameID == "github:foo/bar")
         #expect(rel.variants.count == 2)
-        #expect(rel.variants[0].detectedLanguages == ["zh-Hans"])
-        #expect(rel.variants[0].platforms == ["windows"])
-        #expect(rel.variants[1].detectedLanguages == ["en"])
-        #expect(rel.variants[1].platforms == ["macos"])
-        #expect(rel.directDownloadURL != nil)
+        // Recommended macOS build sorts first for generic "RPG" tags
+        #expect(rel.variants[0].isRecommendedForPlayfolio == true)
+        #expect(rel.variants[0].detectedLanguages == ["en"])
+        #expect(rel.variants[0].platforms == ["macos"])
+        #expect(rel.variants[1].isRecommendedForPlayfolio == false)
+        #expect(rel.variants[1].detectedLanguages == ["zh-Hans"])
+        #expect(rel.variants[1].platforms == ["windows"])
+        #expect(rel.directDownloadURL == rel.variants[0].directDownloadURL)
     }
 
     @Test("GameLibraryStore.applyInPlaceUpdate preserves UUID, saves metadata, playtime, and remaps inner MTool path")

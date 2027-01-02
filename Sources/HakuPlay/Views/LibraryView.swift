@@ -508,6 +508,10 @@ private struct GameCardView: View {
             Button(appState.t("更改路径 / 重新定位...", "Relocate Game Folder...")) {
                 appState.relocateGameFolder(for: game)
             }
+            Button(appState.t("移动至其他磁盘...", "Move Game to Another Drive...")) {
+                appState.moveGameFolderToAnotherLocation(for: game)
+            }
+            .disabled(isPathMissing || runningSession != nil)
             Button(appState.t("在 Finder 显示游戏目录", "Reveal Game Folder in Finder")) {
                 NSWorkspace.shared.activateFileViewerSelecting([game.rootURL])
             }

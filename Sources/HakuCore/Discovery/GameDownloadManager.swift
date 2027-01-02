@@ -11,6 +11,7 @@ public struct StorageVolumeStatus: Identifiable, Sendable, Hashable {
     public let isExternal: Bool
     public let isMounted: Bool
     public let availableBytes: Int64?
+    public let isAutoDiscovered: Bool
 
     public init(
         path: String,
@@ -18,7 +19,8 @@ public struct StorageVolumeStatus: Identifiable, Sendable, Hashable {
         isBuiltInDefault: Bool,
         isExternal: Bool,
         isMounted: Bool,
-        availableBytes: Int64?
+        availableBytes: Int64?,
+        isAutoDiscovered: Bool = false
     ) {
         self.id = path
         self.path = path
@@ -27,6 +29,7 @@ public struct StorageVolumeStatus: Identifiable, Sendable, Hashable {
         self.isExternal = isExternal
         self.isMounted = isMounted
         self.availableBytes = availableBytes
+        self.isAutoDiscovered = isAutoDiscovered
     }
 
     public var url: URL {
@@ -73,9 +76,85 @@ public enum StorageVolumeInspector {
             }
         }
 
-        return orderedPaths.map { entry in
+        var statuses = orderedPaths.map { entry in
             inspectSingle(path: entry.path, isBuiltInDefault: entry.isBuiltIn, fm: fm)
         }
+
+        // Auto-discover mounted writable external volumes not already represented by a saved path
+        let existingMountRoots = Set(statuses.compactMap { mountRoot(for: $0.path) })
+        for ext in discoverMountedExternalVolumes(fm: fm) {
+            if let root = mountRoot(for: ext.path), !existingMountRoots.contains(root) {
+                statuses.append(ext)
+            }
+        }
+        return statuses
+    }
+
+    public static func discoverMountedExternalVolumes(fm: FileManager = .default) -> [StorageVolumeStatus] {
+        guard let urls = fm.mountedVolumeURLs(
+            includingResourceValuesForKeys: [
+                .volumeIsInternalKey,
+                .volumeIsReadOnlyKey,
+                .volumeIsBrowsableKey,
+                .volumeNameKey,
+                .volumeAvailableCapacityForImportantUsageKey,
+                .volumeAvailableCapacityKey
+            ],
+            options: [.skipHiddenVolumes]
+        ) else {
+            return []
+        }
+
+        var results: [StorageVolumeStatus] = []
+        for volURL in urls {
+            let values = try? volURL.resourceValues(forKeys: [
+                .volumeIsInternalKey,
+                .volumeIsReadOnlyKey,
+                .volumeIsBrowsableKey,
+                .volumeNameKey,
+                .volumeAvailableCapacityForImportantUsageKey,
+                .volumeAvailableCapacityKey
+            ])
+            guard values?.volumeIsInternal == false,
+                  values?.volumeIsReadOnly != true,
+                  values?.volumeIsBrowsable != false else {
+                continue
+            }
+            let volPath = volURL.standardizedFileURL.path
+            guard volPath.hasPrefix("/Volumes/") else { continue }
+            let name = values?.volumeName ?? volURL.lastPathComponent
+            let suggested = volURL.appendingPathComponent("PlayfolioGames", isDirectory: true).standardizedFileURL.path
+            let freeBytes: Int64? = {
+                if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 {
+                    return important
+                }
+                if let basic = values?.volumeAvailableCapacity, basic > 0 {
+                    return Int64(basic)
+                }
+                return nil
+            }()
+            results.append(
+                StorageVolumeStatus(
+                    path: suggested,
+                    displayName: "\(name) / PlayfolioGames",
+                    isBuiltInDefault: false,
+                    isExternal: true,
+                    isMounted: true,
+                    availableBytes: freeBytes,
+                    isAutoDiscovered: true
+                )
+            )
+        }
+        return results
+    }
+
+    private static func mountRoot(for path: String) -> String? {
+        if path.hasPrefix("/Volumes/") {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+            guard parts.count >= 2 else { return nil }
+            return "/Volumes/\(parts[1])"
+        }
+        return "/"
     }
 
     public static func inspectSingle(path: String, isBuiltInDefault: Bool, fm: FileManager = .default) -> StorageVolumeStatus {

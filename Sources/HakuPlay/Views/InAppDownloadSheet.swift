@@ -189,6 +189,7 @@ public final class InAppWebDownloadCoordinator: NSObject, WKNavigationDelegate, 
         let cleanName = GameDownloadManager.sanitizeFileName(suggestedFilename)
         let title = currentGameTitle.isEmpty ? cleanName : currentGameTitle
         let retainedWebView = pendingWebView ?? WKWebView(frame: .zero)
+        let key = ObjectIdentifier(download)
         let taskID = downloadManager?.registerWebKitDownload(
             title: title,
             fileName: cleanName,
@@ -200,15 +201,18 @@ public final class InAppWebDownloadCoordinator: NSObject, WKNavigationDelegate, 
             sourceVersionTag: currentSourceVersionTag,
             sourceUpdatedAt: currentSourceUpdatedAt,
             updatingGameID: currentUpdatingGameID,
-            cancelHandler: { [weak download] in
+            cancelHandler: { [weak self, weak download] in
                 download?.cancel(nil)
+                if let self, let removed = self.activeDownloads.removeValue(forKey: key) {
+                    removed.progressObservation?.invalidate()
+                    Self.silenceWebView(removed.webView, unloadPage: true)
+                }
             }
         ) ?? UUID()
 
         let finalDest = stagingDir.appendingPathComponent("\(taskID.uuidString)-\(cleanName)")
         try? FileManager.default.removeItem(at: finalDest)
 
-        let key = ObjectIdentifier(download)
         let observation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
             Task { @MainActor [weak self] in
                 guard let self, var ctx = self.activeDownloads[key] else { return }
@@ -248,6 +252,7 @@ public final class InAppWebDownloadCoordinator: NSObject, WKNavigationDelegate, 
         let key = ObjectIdentifier(download)
         guard let ctx = activeDownloads.removeValue(forKey: key) else { return }
         ctx.progressObservation?.invalidate()
+        Self.silenceWebView(ctx.webView, unloadPage: true)
         downloadManager?.finishWebKitDownload(id: ctx.taskID, localFileURL: ctx.destinationFileURL)
     }
 
@@ -255,11 +260,54 @@ public final class InAppWebDownloadCoordinator: NSObject, WKNavigationDelegate, 
         let key = ObjectIdentifier(download)
         guard let ctx = activeDownloads.removeValue(forKey: key) else { return }
         ctx.progressObservation?.invalidate()
+        Self.silenceWebView(ctx.webView, unloadPage: true)
         let nsErr = error as NSError
         if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
             return
         }
         downloadManager?.failWebKitDownload(id: ctx.taskID, error: error.localizedDescription)
+    }
+
+    /// Immediately silences all media/WebAudio playback on sheet dismissal.
+    /// If no WKDownload is actively using the WebView, also unloads the page and clears delegates to tear down WebContent.
+    public func detachSheetWebView(_ webView: WKWebView) {
+        let isRetainedForActiveDownload = activeDownloads.values.contains { $0.webView === webView }
+        Self.silenceWebView(webView, unloadPage: !isRetainedForActiveDownload)
+    }
+
+    public static func silenceWebView(_ webView: WKWebView, unloadPage: Bool) {
+        webView.setAllMediaPlaybackSuspended(true)
+        Task { @MainActor in
+            await webView.closeAllMediaPresentations()
+        }
+        let muteJS = """
+        (function() {
+          try {
+            var els = document.querySelectorAll('audio, video');
+            for (var i = 0; i < els.length; i++) {
+              els[i].muted = true;
+              els[i].pause();
+              els[i].removeAttribute('src');
+              if (typeof els[i].load === 'function') els[i].load();
+            }
+          } catch (_) {}
+          try {
+            var ctxs = window.__playfolioAudioContexts || [];
+            for (var j = 0; j < ctxs.length; j++) {
+              var c = ctxs[j];
+              if (c && typeof c.suspend === 'function') c.suspend();
+              if (c && typeof c.close === 'function') c.close();
+            }
+          } catch (_) {}
+        })();
+        """
+        webView.evaluateJavaScript(muteJS, completionHandler: nil)
+        if unloadPage {
+            webView.stopLoading()
+            webView.navigationDelegate = nil
+            webView.uiDelegate = nil
+            webView.loadHTMLString("", baseURL: nil)
+        }
     }
 
     private func emitPageState(_ webView: WKWebView) {
@@ -303,7 +351,6 @@ struct InAppDownloadSheet: View {
     private func t(_ zh: String, _ en: String) -> String { L10n.t(zh, en, lang) }
 
     var body: some View {
-        let locations = appState.storageLocations()
         VStack(spacing: 0) {
             // Top browser toolbar
             HStack(spacing: 8) {
@@ -354,16 +401,10 @@ struct InAppDownloadSheet: View {
 
                 Spacer(minLength: 6)
 
-                Picker(t("安装位置", "Install To"), selection: $vm.selectedDestinationPath) {
-                    ForEach(locations) { loc in
-                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? (loc.isMounted ? "" : " · \(t("未连接", "Unmounted"))")
-                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in Default") : loc.displayName
-                        Text("\(name)\(free)").tag(loc.path)
-                    }
+                StorageDestinationMenu(selectedPath: $vm.selectedDestinationPath) {
+                    dismiss()
                 }
-                .pickerStyle(.menu)
                 .controlSize(.small)
-                .frame(maxWidth: 230)
 
                 Button(t("关闭", "Close")) {
                     dismiss()
@@ -449,6 +490,10 @@ struct InAppDownloadSheet: View {
         .onDisappear {
             appState.inAppWebDownloadCoordinator.onPageStateChanged = nil
             appState.inAppWebDownloadCoordinator.onInterceptedDownload = nil
+            if let webView = vm.webViewRef {
+                appState.inAppWebDownloadCoordinator.detachSheetWebView(webView)
+                vm.webViewRef = nil
+            }
         }
     }
 }
@@ -458,10 +503,38 @@ private struct InAppDownloadWebView: NSViewRepresentable {
     let coordinator: InAppWebDownloadCoordinator
     let onCreated: (WKWebView) -> Void
 
+    private static let audioGuardScript = """
+    (function() {
+      var list = [];
+      window.__playfolioAudioContexts = list;
+      function wrap(name) {
+        var Orig = window[name];
+        if (!Orig) return;
+        var Wrapped = function() {
+          var ctx = new (Function.prototype.bind.apply(Orig, [null].concat(Array.prototype.slice.call(arguments))))();
+          list.push(ctx);
+          return ctx;
+        };
+        Wrapped.prototype = Orig.prototype;
+        window[name] = Wrapped;
+      }
+      wrap('AudioContext');
+      wrap('webkitAudioContext');
+    })();
+    """
+
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        config.userContentController.addUserScript(
+            WKUserScript(
+                source: Self.audioGuardScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            )
+        )
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator

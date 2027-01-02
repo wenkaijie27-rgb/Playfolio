@@ -96,6 +96,7 @@ flowchart LR
 
 ## 核心亮点
 
+- **发现商店与多盘外置 SSD**：内置图文商店（`itch.io` / GitHub Releases / 日文站应用内浏览），支持 HTTP 206 断点续传、`WKDownloadDelegate` 免登录下载拦截与可选 `itch.io` API Key（钥匙串）；自动发现外置 SSD、支持**跨盘迁移游戏**与 **`rootBookmarkData` 路径移动自动自愈**，并支持保留存档的原地更新与封面离线回填。
 - **macOS 27.3 Liquid Glass**：独立 `NavigationSplitView` 设置窗口（`⌘,`）、原生开关、`ⓘ` 说明气泡、分页面可撤回重置，以及 **7 档应用图标风格**（默认跟随系统 6 态液态玻璃 `Assets.car`，可手动切换浅/深/透明/着色变体）。
 - **零模型在线翻译**：复用 macOS 系统语言包（Apple 原生），内置 **Google 多端点容灾**（`googleapis-gtx` ↔ `clients5-chrome-ex`）与 **Microsoft 免费在线翻译**，0 MB 本地模型占用。
 - **Wave-1 & Wave-2 无损汉化**：支持 RPG Maker MV/MZ、XP/VX/Ace（纯 Swift 无损 Ruby Marshal 4.8）、2000/2003（EasyRPG `.po`）、KiriKiri（`.ks` 与未加密 `patch.xp3`）、Ren'Py、TyranoScript、ONScripter 与 HTML5/JSON；加密/编译型引擎诚实指引 `⇧⌘T` 实时翻译。
@@ -122,5 +123,5 @@ cd Playfolio
 ./scripts/build-app.sh --lite-intel
 
 # 3. 打包公开 ad-hoc 发布包（DMG / ZIP / SHA256SUMS.txt）
-./scripts/package-release.sh --version 0.9.8
+./scripts/package-release.sh --version 0.9.9
 ```

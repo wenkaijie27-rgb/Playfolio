@@ -194,14 +194,14 @@ struct ContentView: View {
                         } label: {
                             Label(appState.t("导入文件夹", "Import Folder"), systemImage: "folder.badge.plus")
                         }
-                        .buttonStyle(.glass)
+                        .help(appState.t("导入游戏文件夹 (⌘O)", "Import game folder (⌘O)"))
 
                         Button {
                             appState.pickAndImportArchive()
                         } label: {
                             Label(appState.t("导入压缩包", "Import Archive"), systemImage: "archivebox")
                         }
-                        .buttonStyle(.glass)
+                        .help(appState.t("导入游戏压缩包 (⇧⌘O)", "Import game archive (⇧⌘O)"))
                     }
 
                     ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -215,7 +215,7 @@ struct ContentView: View {
                             Label(appState.t("OCR 开启中", "OCR Active"), systemImage: "checkmark.circle.fill")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .help(appState.t("切换游戏侧边实时翻译窗 (⇧⌘T)", "Toggle game-bound live translator (⇧⌘T)"))
                     } else {
                         Button {
@@ -224,7 +224,6 @@ struct ContentView: View {
                             Label("Local OCR", systemImage: "text.viewfinder")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .buttonStyle(.glass)
                         .help(appState.t("切换游戏侧边实时翻译窗 (⇧⌘T)", "Toggle game-bound live translator (⇧⌘T)"))
                     }
                 }
@@ -340,9 +339,9 @@ struct ContentView: View {
 
     private var showsImportButtons: Bool {
         switch appState.selectedSidebar {
-        case .allGames, .favorites, .engine, .discover:
+        case .allGames, .favorites, .engine:
             return true
-        case .runtimes, .aiStudio:
+        case .discover, .runtimes, .aiStudio:
             return false
         }
     }

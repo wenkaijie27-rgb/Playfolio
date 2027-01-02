@@ -77,6 +77,7 @@ public struct DiscoveredGameUploadPreview: Codable, Sendable, Hashable, Identifi
     public let directDownloadURL: URL?
     public let itchUploadID: Int?
     public let isRecommendedForPlayfolio: Bool
+    public let isExtraAsset: Bool
     public let recommendationNoteZh: String?
     public let recommendationNoteEn: String?
 
@@ -90,6 +91,7 @@ public struct DiscoveredGameUploadPreview: Codable, Sendable, Hashable, Identifi
         directDownloadURL: URL? = nil,
         itchUploadID: Int? = nil,
         isRecommendedForPlayfolio: Bool = false,
+        isExtraAsset: Bool = false,
         recommendationNoteZh: String? = nil,
         recommendationNoteEn: String? = nil
     ) {
@@ -102,6 +104,7 @@ public struct DiscoveredGameUploadPreview: Codable, Sendable, Hashable, Identifi
         self.directDownloadURL = directDownloadURL
         self.itchUploadID = itchUploadID
         self.isRecommendedForPlayfolio = isRecommendedForPlayfolio
+        self.isExtraAsset = isExtraAsset
         self.recommendationNoteZh = recommendationNoteZh
         self.recommendationNoteEn = recommendationNoteEn
     }
@@ -1433,15 +1436,23 @@ public enum GameSourceParser {
         let isRPGMaker = tagBlob.contains("rpgmaker") || tagBlob.contains("rpg maker")
         let isRenpy = tagBlob.contains("renpy") || tagBlob.contains("ren'py")
 
-        var bestIndex: Int?
-        var bestScore = Int.min
-        for (idx, u) in uploads.enumerated() {
+        let extraExts: Set<String> = ["txt", "pdf", "md", "mp3", "flac", "wav", "ogg", "m4a", "rtf", "doc", "docx"]
+        let extraKeywords = ["hint", "spoiler", "walkthrough", "soundtrack", "ost", "artbook", "sheet music", "guide", "manual", "readme", "strategy"]
+
+        let classified: [(originalIndex: Int, upload: DiscoveredGameUploadPreview, isExtra: Bool, isMobileOnly: Bool, score: Int)] = uploads.enumerated().map { idx, u in
             let lower = u.name.lowercased()
+            let ext = URL(fileURLWithPath: lower).pathExtension
+            let isExtra = extraExts.contains(ext) || extraKeywords.contains(where: { lower.contains($0) })
+            let isMobileOnly = (!u.platforms.contains("windows") && !u.platforms.contains("macos") && !u.platforms.contains("linux") && !u.platforms.contains("web"))
+                && (u.platforms.contains("android") || lower.contains("mobile") || lower.contains("android") || ext == "apk")
+
             var score = 0
-            if lower.contains("demo") { score -= 2 }
-            if lower.contains("ost") || lower.contains("soundtrack") || lower.contains("artbook") || lower.contains("sheet music") {
-                score -= 20
+            if isExtra {
+                score -= 100
+            } else if isMobileOnly {
+                score -= 40
             }
+            if lower.contains("demo") { score -= 2 }
             if isRPGMaker {
                 if u.platforms.contains("windows") { score += 10 }
                 if u.platforms.contains("macos") && !u.platforms.contains("windows") { score += 2 }
@@ -1454,43 +1465,71 @@ public enum GameSourceParser {
                 if u.platforms.contains("web") { score += 5 }
             }
             if u.directDownloadURL != nil { score += 3 }
-            if score > bestScore {
-                bestScore = score
-                bestIndex = idx
-            }
+            return (idx, u, isExtra, isMobileOnly, score)
         }
 
-        return uploads.enumerated().map { idx, u in
-            guard idx == bestIndex && bestScore >= 0 else { return u }
-            let noteZh: String
-            let noteEn: String
-            if isRPGMaker && u.platforms.contains("windows") {
-                noteZh = "RPG Maker 优先推荐 Windows 资源包，可通过原生 WebRuntime 直接运行（比旧版 Mac 壳更稳定）"
-                noteEn = "Recommended for RPG Maker: Windows package runs via native WebRuntime (more reliable than legacy macOS wrappers)"
-            } else if isRenpy {
-                noteZh = "优先推荐此版本，可直接由 Ren'Py 运行时启动"
-                noteEn = "Recommended build for the managed Ren'Py runtime"
-            } else if u.platforms.contains("macos") {
-                noteZh = "包含原生 macOS 构建"
-                noteEn = "Includes native macOS build"
-            } else {
-                noteZh = "最适合 Playfolio 运行的版本"
-                noteEn = "Best match for Playfolio"
+        let bestPlayable = classified
+            .filter { !$0.isExtra && !$0.isMobileOnly }
+            .max { lhs, rhs in
+                lhs.score == rhs.score ? lhs.originalIndex > rhs.originalIndex : lhs.score < rhs.score
             }
-            return DiscoveredGameUploadPreview(
-                id: u.id,
-                name: u.name,
-                sizeText: u.sizeText,
-                sizeBytes: u.sizeBytes,
-                platforms: u.platforms,
-                detectedLanguages: u.detectedLanguages,
-                directDownloadURL: u.directDownloadURL,
-                itchUploadID: u.itchUploadID,
-                isRecommendedForPlayfolio: true,
-                recommendationNoteZh: noteZh,
-                recommendationNoteEn: noteEn
+        let bestIndex = (bestPlayable != nil && bestPlayable!.score >= 0) ? bestPlayable!.originalIndex : nil
+
+        let annotated = classified.map { entry -> (orderBucket: Int, score: Int, originalIndex: Int, upload: DiscoveredGameUploadPreview) in
+            let u = entry.upload
+            let isRec = (entry.originalIndex == bestIndex)
+            let bucket: Int
+            if isRec { bucket = 0 }
+            else if !entry.isExtra && !entry.isMobileOnly { bucket = 1 }
+            else if entry.isMobileOnly && !entry.isExtra { bucket = 2 }
+            else { bucket = 3 }
+
+            if isRec {
+                let noteZh: String
+                let noteEn: String
+                if isRPGMaker && u.platforms.contains("windows") {
+                    noteZh = "RPG Maker 优先推荐 Windows 资源包，可通过原生 WebRuntime 直接运行（比旧版 Mac 壳更稳定）"
+                    noteEn = "Recommended for RPG Maker: Windows package runs via native WebRuntime (more reliable than legacy macOS wrappers)"
+                } else if isRenpy {
+                    noteZh = "优先推荐此版本，可直接由 Ren'Py 运行时启动"
+                    noteEn = "Recommended build for the managed Ren'Py runtime"
+                } else if u.platforms.contains("macos") {
+                    noteZh = "包含原生 macOS 构建"
+                    noteEn = "Includes native macOS build"
+                } else {
+                    noteZh = "最适合 Playfolio 运行的版本"
+                    noteEn = "Best match for Playfolio"
+                }
+                return (
+                    bucket, entry.score, entry.originalIndex,
+                    DiscoveredGameUploadPreview(
+                        id: u.id, name: u.name, sizeText: u.sizeText, sizeBytes: u.sizeBytes,
+                        platforms: u.platforms, detectedLanguages: u.detectedLanguages,
+                        directDownloadURL: u.directDownloadURL, itchUploadID: u.itchUploadID,
+                        isRecommendedForPlayfolio: true, isExtraAsset: false,
+                        recommendationNoteZh: noteZh, recommendationNoteEn: noteEn
+                    )
+                )
+            }
+            return (
+                bucket, entry.score, entry.originalIndex,
+                DiscoveredGameUploadPreview(
+                    id: u.id, name: u.name, sizeText: u.sizeText, sizeBytes: u.sizeBytes,
+                    platforms: u.platforms, detectedLanguages: u.detectedLanguages,
+                    directDownloadURL: u.directDownloadURL, itchUploadID: u.itchUploadID,
+                    isRecommendedForPlayfolio: false, isExtraAsset: entry.isExtra,
+                    recommendationNoteZh: nil, recommendationNoteEn: nil
+                )
             )
         }
+
+        return annotated
+            .sorted { lhs, rhs in
+                if lhs.orderBucket != rhs.orderBucket { return lhs.orderBucket < rhs.orderBucket }
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.originalIndex < rhs.originalIndex
+            }
+            .map(\.upload)
     }
 
     public static func inferCompatibilitySummary(

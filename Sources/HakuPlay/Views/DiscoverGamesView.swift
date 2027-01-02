@@ -924,7 +924,6 @@ struct DiscoverGamesView: View {
     // MARK: - Popovers (Flat, Zero Nested Popovers)
 
     private var downloadCenterPopover: some View {
-        let locations = appState.storageLocations()
         let currentDefault = appState.effectiveGamesInstallRootURL().path
         let tasks = appState.downloadManager.tasks
 
@@ -944,25 +943,16 @@ struct DiscoverGamesView: View {
 
             // Default install destination bar
             HStack(spacing: 8) {
-                Image(systemName: "externaldrive.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                Picker(t("默认安装至", "Default"), selection: Binding(
-                    get: { currentDefault },
-                    set: { newPath in
-                        let builtIn = appState.builtInGamesRootURL().standardizedFileURL.path
-                        appState.setDefaultGamesInstallPath(newPath == builtIn ? "" : newPath)
-                    }
-                )) {
-                    ForEach(locations) { loc in
-                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? (loc.isMounted ? "" : " · \(t("离线", "Offline"))")
-                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in") : loc.displayName
-                        Text("\(name)\(free)").tag(loc.path)
-                    }
-                }
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .labelsHidden()
+                StorageDestinationMenu(
+                    selectedPath: Binding(
+                        get: { currentDefault },
+                        set: { newPath in
+                            let builtIn = appState.builtInGamesRootURL().standardizedFileURL.path
+                            appState.setDefaultGamesInstallPath(newPath == builtIn ? "" : newPath)
+                        }
+                    ),
+                    onOpenSettings: { vm.showDownloadsPopover = false }
+                )
 
                 Spacer(minLength: 4)
 
@@ -1127,7 +1117,6 @@ struct DiscoverGamesView: View {
     }
 
     private var directURLPopover: some View {
-        let locations = appState.storageLocations()
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(t("直链 URL 下载并导入", "Direct URL Download & Import"), systemImage: "arrow.down.circle.fill")
@@ -1149,16 +1138,9 @@ struct DiscoverGamesView: View {
                 Text(t("安装至：", "Install to:"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Picker("", selection: $vm.directURLDestinationPath) {
-                    ForEach(locations) { loc in
-                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? ""
-                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in Default") : loc.displayName
-                        Text("\(name)\(free)").tag(loc.path)
-                    }
+                StorageDestinationMenu(selectedPath: $vm.directURLDestinationPath) {
+                    vm.showDirectURLPopover = false
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
             }
 
             HStack(spacing: 8) {
