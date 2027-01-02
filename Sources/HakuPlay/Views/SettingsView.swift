@@ -479,6 +479,145 @@ struct SettingsView: View {
                 )
             }
         }
+
+        Section(t("游戏下载与存储位置", "Game Downloads & Storage")) {
+            let locations = appState.storageLocations()
+            let currentPath = appState.effectiveGamesInstallRootURL().path
+            let currentLoc = locations.first(where: { $0.path == currentPath }) ?? locations.first
+
+            LabeledContent {
+                HStack(spacing: 6) {
+                    if !appState.settings.defaultGamesInstallPath.isEmpty {
+                        Button(t("恢复默认", "Use Built-in")) {
+                            appState.setDefaultGamesInstallPath("")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    Button(t("选择目录...", "Choose Folder...")) {
+                        appState.pickDefaultGamesInstallFolder()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            } label: {
+                SettingRowLabel(
+                    t("默认游戏安装目录", "Default Games Install Folder"),
+                    hint: t("所有新下载与压缩包解压将直接写入此目录（含临时 .part 暂存），不再绕道内置盘复制。", "New downloads and extracted archives write directly to this volume (including .part staging), avoiding internal-disk double copies.")
+                )
+            }
+            .id("section-game-storage")
+
+            if let cur = currentLoc {
+                HStack(spacing: 8) {
+                    Image(systemName: cur.isMounted ? (cur.isExternal ? "externaldrive.fill" : "internaldrive.fill") : "externaldrive.badge.xmark")
+                        .foregroundStyle(cur.isMounted ? Color.accentColor : Color.orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(cur.isBuiltInDefault ? t("内置默认存储", "Built-in Default") : cur.displayName)
+                            .font(.callout.weight(.semibold))
+                        Text(cur.path)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    if let free = cur.formattedFreeSpace {
+                        Text(t("剩余 \(free)", "\(free) free"))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    } else if !cur.isMounted {
+                        Text(t("未连接", "Unmounted"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            if locations.count > 1 {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(locations) { loc in
+                        let isDefault = loc.path == currentPath
+                        HStack(spacing: 8) {
+                            Button {
+                                appState.setDefaultGamesInstallPath(loc.isBuiltInDefault ? "" : loc.path)
+                            } label: {
+                                Image(systemName: isDefault ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isDefault ? Color.accentColor : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(t("设为默认安装目录", "Set as default location"))
+                            .accessibilityAddTraits(isDefault ? .isSelected : [])
+
+                            Image(systemName: loc.isMounted ? (loc.isExternal ? "externaldrive" : "internaldrive") : "externaldrive.badge.xmark")
+                                .font(.caption)
+                                .foregroundStyle(loc.isMounted ? Color.secondary : Color.orange)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(loc.isBuiltInDefault ? t("内置默认", "Built-in Default") : loc.displayName)
+                                    .font(.caption.weight(isDefault ? .semibold : .regular))
+                                Text(loc.path)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            if let free = loc.formattedFreeSpace {
+                                Text(free)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            } else if !loc.isMounted {
+                                Text(t("未连接", "Offline"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+                            if !loc.isBuiltInDefault {
+                                Button {
+                                    appState.removeSavedGameStoragePath(loc.path)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(t("移除此目录", "Remove location"))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button {
+                appState.addSavedGameStorageFolder()
+            } label: {
+                Label(t("添加常用外置 SSD 目录...", "Add External SSD Location..."), systemImage: "plus.circle")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            LabeledContent {
+                HakuToggleSwitch(isOn: Binding(
+                    get: { appState.settings.keepDownloadedArchivesAfterImport },
+                    set: { val in
+                        appState.recordSettingsChange(scope: .general, titleZh: "切换保留下载压缩包", titleEn: "Toggle Keep Downloaded Archives") {
+                            appState.settings.keepDownloadedArchivesAfterImport = val
+                        }
+                    }
+                ))
+            } label: {
+                SettingRowLabel(
+                    t("导入后保留原始下载压缩包", "Keep Downloaded Archives After Import"),
+                    hint: t("默认关闭：解压并成功识别入库后自动删除临时下载包以节省磁盘空间。开启后会归档至目标目录的 Archives/ 子文件夹。", "Off by default: deletes temporary archive after successful import to save space. When on, archives are moved into Archives/ on the same drive.")
+                )
+            }
+        }
+
+        Section(t("itch.io 账号连接（可选）", "itch.io Account (Optional)")) {
+            ItchAccountSettingsRow()
+                .id("section-itch-account")
+        }
     }
 
     // MARK: - 2. Updates & Permissions
@@ -1755,5 +1894,97 @@ private struct SettingsResetChoiceSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+}
+
+@MainActor
+private final class ItchAccountRowModel: ObservableObject {
+    @Published var apiKeyInput: String = ""
+}
+
+private struct ItchAccountSettingsRow: View {
+    @Environment(AppState.self) private var appState
+    @StateObject private var model = ItchAccountRowModel()
+
+    private var lang: AppLanguage { appState.settings.appLanguage }
+    private func t(_ zh: String, _ en: String) -> String { L10n.t(zh, en, lang) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if let profile = appState.itchConnectedProfile {
+                    Label(t("已连接：\(profile.label)", "Connected: \(profile.label)"), systemImage: "checkmark.circle.fill")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.green)
+                } else if appState.hasStoredItchAPIKey {
+                    Label(t("已保存 API Key（钥匙串）", "API Key Saved (Keychain)"), systemImage: "key.fill")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Label(t("未连接（免登录仍可用应用内下载）", "Not Connected (guest in-app downloads still work)"), systemImage: "person.crop.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                InfoHintButton(
+                    title: t("隐私与存储安全", "Privacy & Storage"),
+                    message: t(
+                        "API Key 仅保存在本机 macOS 钥匙串中，绝不会写入 UserDefaults、JSON 配置备份、诊断日志或大模型提示词。不填写也可在游戏详情页通过应用内网页窗口自动接管下载。",
+                        "Your API key lives exclusively in macOS Keychain — never in UserDefaults, backups, logs, or LLM prompts. Without a key, guest in-app web downloads still work."
+                    )
+                )
+
+                Spacer()
+
+                Link(destination: URL(string: "https://itch.io/user/settings/api-keys")!) {
+                    Label(t("获取 API Key ↗", "Get API Key ↗"), systemImage: "arrow.up.right")
+                        .font(.caption)
+                }
+            }
+
+            if let err = appState.itchKeyError {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
+                SecureField(
+                    appState.hasStoredItchAPIKey
+                        ? t("输入新 API Key 以替换现有密钥", "Enter a new API key to replace the stored one")
+                        : t("粘贴个人 itch.io API Key...", "Paste personal itch.io API key..."),
+                    text: $model.apiKeyInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+
+                Button {
+                    let key = model.apiKeyInput
+                    Task {
+                        await appState.saveAndVerifyItchAPIKey(key)
+                        if appState.itchKeyError == nil {
+                            model.apiKeyInput = ""
+                        }
+                    }
+                } label: {
+                    if appState.isVerifyingItchKey {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text(t("验证并保存", "Verify & Save"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(appState.isVerifyingItchKey || model.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                if appState.hasStoredItchAPIKey {
+                    Button(t("移除", "Remove"), role: .destructive) {
+                        appState.removeItchAPIKey()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
     }
 }

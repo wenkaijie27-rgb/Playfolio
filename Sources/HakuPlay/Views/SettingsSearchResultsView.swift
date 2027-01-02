@@ -154,6 +154,48 @@ struct SettingsSearchResultsView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
+        case .defaultGamesInstallPath:
+            HStack(spacing: 6) {
+                Text(appState.settings.defaultGamesInstallPath.isEmpty
+                    ? t("内置默认", "Built-in Default")
+                    : URL(fileURLWithPath: appState.settings.defaultGamesInstallPath).lastPathComponent)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Button(t("前往设置", "Manage")) {
+                    jumpTo(item: SettingsSearchCatalog.allItems.first(where: { $0.id == .defaultGamesInstallPath })!)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+        case .keepDownloadedArchivesAfterImport:
+            HakuToggleSwitch(isOn: Binding(
+                get: { appState.settings.keepDownloadedArchivesAfterImport },
+                set: { val in
+                    appState.recordSettingsChange(scope: .general, titleZh: "切换保留下载压缩包", titleEn: "Toggle Keep Downloaded Archives", notifyInline: true) {
+                        appState.settings.keepDownloadedArchivesAfterImport = val
+                    }
+                }
+            ))
+
+        case .itchAccountAPIKey:
+            HStack(spacing: 6) {
+                Text(appState.hasStoredItchAPIKey
+                    ? t("已连接", "Connected")
+                    : t("未连接", "Not Connected"))
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background((appState.hasStoredItchAPIKey ? Color.green : Color.secondary).opacity(0.16), in: Capsule())
+                    .foregroundStyle(appState.hasStoredItchAPIKey ? .green : .secondary)
+                Button(t("配置", "Configure")) {
+                    jumpTo(item: SettingsSearchCatalog.allItems.first(where: { $0.id == .itchAccountAPIKey })!)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
         case .autoCheckAppUpdates:
             HakuToggleSwitch(isOn: Binding(
                 get: { appState.settings.autoCheckAppUpdates },

@@ -54,9 +54,11 @@ private final class DiscoverViewModel: ObservableObject {
 
     // Popovers
     @Published var showDirectURLPopover = false
+    @Published var showDownloadsPopover = false
     @Published var showSourcesPopover = false
     @Published var showAddSourceSection = false
     @Published var directURLInput: String = ""
+    @Published var directURLDestinationPath: String = ""
     @Published var newSourceName: String = ""
     @Published var newSourceKind: GameSourceKind = .rssFeed
     @Published var newSourceURL: String = ""
@@ -232,7 +234,6 @@ struct DiscoverGamesView: View {
 
     private var topControlBar: some View {
         let enabledCount = appState.settings.catalogSources.filter(\.isEnabled).count
-        let isDownloading = appState.directDownloadProgress != nil
         let trimmedQuery = vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return HStack(spacing: 8) {
@@ -290,17 +291,52 @@ struct DiscoverGamesView: View {
                 .disabled(vm.isSearchingOnline)
             }
 
+            // Download Center Popover
+            let activeDLCount = appState.downloadManager.activeTaskCount
+            let overallDL = appState.downloadManager.overallActiveProgress
+            Button {
+                vm.showDirectURLPopover = false
+                vm.showSourcesPopover = false
+                vm.showDownloadsPopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    if let progress = overallDL {
+                        ProgressView(value: progress)
+                            .progressViewStyle(.circular)
+                            .controlSize(.mini)
+                            .frame(width: 13, height: 13)
+                    } else {
+                        Image(systemName: activeDLCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
+                    }
+                    Text(t("下载", "Downloads"))
+                    if activeDLCount > 0 {
+                        Text("\(activeDLCount)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 0.5)
+                            .background(Color.accentColor.opacity(0.22), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .popover(isPresented: $vm.showDownloadsPopover, arrowEdge: .bottom) {
+                downloadCenterPopover
+            }
+
             // Direct URL Download Popover
             Button {
                 vm.showSourcesPopover = false
+                vm.showDownloadsPopover = false
+                if vm.directURLDestinationPath.isEmpty {
+                    vm.directURLDestinationPath = appState.effectiveGamesInstallRootURL().path
+                }
                 vm.showDirectURLPopover.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    if isDownloading {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "arrow.down.circle")
-                    }
+                    Image(systemName: "link.badge.plus")
                     Text(t("直链导入", "Direct URL"))
                 }
                 .font(.caption.weight(.medium))
@@ -314,6 +350,7 @@ struct DiscoverGamesView: View {
             // Sources Manager Popover (single popover — inline add section, no nested popover)
             Button {
                 vm.showDirectURLPopover = false
+                vm.showDownloadsPopover = false
                 vm.showSourcesPopover.toggle()
             } label: {
                 HStack(spacing: 4) {
@@ -694,7 +731,7 @@ struct DiscoverGamesView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(t("阶段 D2 将支持应用内浏览并自动接管下载", "Stage D2 will add in-app download interception"))
+                Text(t("可在应用内打开并自动接管压缩包下载", "Opens in-app with automatic archive download interception"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -827,8 +864,212 @@ struct DiscoverGamesView: View {
 
     // MARK: - Popovers (Flat, Zero Nested Popovers)
 
+    private var downloadCenterPopover: some View {
+        let locations = appState.storageLocations()
+        let currentDefault = appState.effectiveGamesInstallRootURL().path
+        let tasks = appState.downloadManager.tasks
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(t("下载中心", "Download Center"), systemImage: "arrow.down.circle.fill")
+                    .font(.headline)
+                Spacer()
+                if tasks.contains(where: { $0.stage.isTerminal }) {
+                    Button(t("清空已完成", "Clear Done")) {
+                        appState.downloadManager.clearFinishedTasks()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+            // Default install destination bar
+            HStack(spacing: 8) {
+                Image(systemName: "externaldrive.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                Picker(t("默认安装至", "Default"), selection: Binding(
+                    get: { currentDefault },
+                    set: { newPath in
+                        let builtIn = appState.builtInGamesRootURL().standardizedFileURL.path
+                        appState.setDefaultGamesInstallPath(newPath == builtIn ? "" : newPath)
+                    }
+                )) {
+                    ForEach(locations) { loc in
+                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? (loc.isMounted ? "" : " · \(t("离线", "Offline"))")
+                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in") : loc.displayName
+                        Text("\(name)\(free)").tag(loc.path)
+                    }
+                }
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .labelsHidden()
+
+                Spacer(minLength: 4)
+
+                Button(t("管理...", "Manage...")) {
+                    vm.showDownloadsPopover = false
+                    appState.openSettings(.general)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(8)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            Divider()
+
+            if tasks.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                    Text(t("当前没有下载任务", "No downloads yet"))
+                        .font(.callout.weight(.medium))
+                    Text(t("在详情页点击下载或粘贴直链后，会直接写入所选磁盘并显示实时进度。", "Start a download from any game page or paste a direct URL."))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(tasks) { task in
+                            downloadTaskRow(task)
+                        }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+        }
+        .padding(14)
+        .frame(width: 440)
+    }
+
+    private func downloadTaskRow(_ task: GameDownloadTaskItem) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(task.title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer()
+                Text(stageLabel(task.stage))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(stageColor(task.stage))
+            }
+
+            if case .downloading = task.stage {
+                ProgressView(value: task.totalBytes > 0 ? task.progress : nil)
+                    .tint(Color.accentColor)
+            } else if case .extracting = task.stage {
+                ProgressView()
+                    .controlSize(.small)
+            } else if case .paused = task.stage, task.totalBytes > 0 {
+                ProgressView(value: task.progress)
+                    .tint(.orange)
+            }
+
+            HStack(spacing: 6) {
+                if task.bytesReceived > 0 || task.totalBytes > 0 {
+                    let recv = ByteCountFormatter.string(fromByteCount: task.bytesReceived, countStyle: .file)
+                    let tot = task.totalBytes > 0 ? " / \(ByteCountFormatter.string(fromByteCount: task.totalBytes, countStyle: .file))" : ""
+                    Text("\(recv)\(tot)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                if task.bytesPerSecond > 0 {
+                    Text("· \(ByteCountFormatter.string(fromByteCount: Int64(task.bytesPerSecond), countStyle: .file))/s")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+
+                switch task.stage {
+                case .downloading:
+                    if task.canResume {
+                        Button(t("暂停", "Pause")) { appState.downloadManager.pause(id: task.id) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    }
+                    Button(t("取消", "Cancel")) { appState.downloadManager.cancel(id: task.id) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.red)
+                case .queued:
+                    Button(t("取消", "Cancel")) { appState.downloadManager.cancel(id: task.id) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.red)
+                case .paused:
+                    Button(t("继续", "Resume")) { appState.downloadManager.resume(id: task.id) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                    Button(t("取消", "Cancel")) { appState.downloadManager.cancel(id: task.id) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                case .failed:
+                    if task.sourceURL != nil {
+                        Button(t("重试", "Retry")) { appState.downloadManager.retry(id: task.id) }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                    }
+                case .completed(let gameID):
+                    if let gameID, let entry = appState.games.first(where: { $0.id == gameID }) {
+                        Button(t("启动", "Play")) {
+                            vm.showDownloadsPopover = false
+                            Task { await appState.launch(entry) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                    }
+                case .extracting, .importing, .cancelled:
+                    EmptyView()
+                }
+            }
+
+            if case .paused(let reason) = task.stage, let reason, !reason.isEmpty {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            } else if case .failed(let msg) = task.stage {
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+        }
+        .padding(9)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func stageLabel(_ stage: GameDownloadStage) -> String {
+        switch stage {
+        case .queued: return t("排队中", "Queued")
+        case .downloading: return t("下载中", "Downloading")
+        case .paused: return t("已暂停", "Paused")
+        case .extracting: return t("解压中", "Extracting")
+        case .importing: return t("识别入库中", "Importing")
+        case .completed: return t("已完成 ✓", "Done ✓")
+        case .failed: return t("失败", "Failed")
+        case .cancelled: return t("已取消", "Cancelled")
+        }
+    }
+
+    private func stageColor(_ stage: GameDownloadStage) -> Color {
+        switch stage {
+        case .completed: return .green
+        case .failed: return .red
+        case .paused: return .orange
+        case .downloading, .extracting, .importing: return Color.accentColor
+        case .queued, .cancelled: return .secondary
+        }
+    }
+
     private var directURLPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let locations = appState.storageLocations()
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(t("直链 URL 下载并导入", "Direct URL Download & Import"), systemImage: "arrow.down.circle.fill")
                     .font(.headline)
@@ -839,42 +1080,44 @@ struct DiscoverGamesView: View {
             }
 
             Text(t(
-                "粘贴公开压缩包或可执行文件直链，自动处理 Shift-JIS/GBK 编码并识别引擎加入游戏库。",
-                "Paste a direct archive or game file URL. Automatically decodes Shift-JIS/GBK filenames and imports into your library."
+                "粘贴公开压缩包或可执行文件直链，任务会直接写入所选磁盘、支持断点续传并自动识别引擎入库。",
+                "Paste a direct archive or game file URL. Writes directly to your selected drive with resumable downloads and auto engine detection."
             ))
             .font(.caption)
             .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Text(t("安装至：", "Install to:"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $vm.directURLDestinationPath) {
+                    ForEach(locations) { loc in
+                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? ""
+                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in Default") : loc.displayName
+                        Text("\(name)\(free)").tag(loc.path)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+            }
 
             HStack(spacing: 8) {
                 TextField("https://example.com/my-indie-game.zip", text: $vm.directURLInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
 
-                if appState.directDownloadProgress != nil {
-                    Button(t("取消", "Cancel")) {
-                        appState.cancelDirectDownload()
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.red)
-                } else {
-                    Button {
-                        appState.downloadAndImportDirectURL(vm.directURLInput)
-                    } label: {
-                        Text(t("下载并导入", "Download"))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(vm.directURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button {
+                    let target = vm.directURLDestinationPath.isEmpty ? nil : vm.directURLDestinationPath
+                    appState.downloadAndImportDirectURL(vm.directURLInput, destinationRootPath: target)
+                    vm.directURLInput = ""
+                    vm.showDirectURLPopover = false
+                    vm.showDownloadsPopover = true
+                } label: {
+                    Text(t("加入队列", "Queue"))
                 }
-            }
-
-            if let progress = appState.directDownloadProgress {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: progress)
-                        .tint(Color.accentColor)
-                    Text(appState.directDownloadDetail)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vm.directURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(14)
@@ -943,6 +1186,26 @@ struct DiscoverGamesView: View {
                 }
             }
             .frame(maxHeight: 270)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Image(systemName: appState.hasStoredItchAPIKey ? "checkmark.circle.fill" : "key")
+                    .font(.caption)
+                    .foregroundStyle(appState.hasStoredItchAPIKey ? .green : .secondary)
+                Text(appState.itchConnectedProfile.map { t("itch.io：\($0.label)", "itch.io: \($0.label)") }
+                    ?? (appState.hasStoredItchAPIKey ? t("itch.io API Key 已配置", "itch.io API Key Saved") : t("itch.io 免登录模式（应用内接管下载）", "itch.io Guest Mode (in-app download)")))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                Button(t("账号设置...", "Account...")) {
+                    vm.showSourcesPopover = false
+                    appState.openSettings(.general)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
 
             if vm.showAddSourceSection {
                 Divider()

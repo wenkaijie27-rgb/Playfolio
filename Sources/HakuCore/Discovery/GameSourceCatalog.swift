@@ -69,9 +69,11 @@ public struct DiscoveredGameUploadPreview: Codable, Sendable, Hashable, Identifi
     public let id: String
     public let name: String
     public let sizeText: String?
+    public let sizeBytes: Int64?
     public let platforms: [String]
     public let detectedLanguages: [String]
     public let directDownloadURL: URL?
+    public let itchUploadID: Int?
     public let isRecommendedForPlayfolio: Bool
     public let recommendationNoteZh: String?
     public let recommendationNoteEn: String?
@@ -80,9 +82,11 @@ public struct DiscoveredGameUploadPreview: Codable, Sendable, Hashable, Identifi
         id: String,
         name: String,
         sizeText: String? = nil,
+        sizeBytes: Int64? = nil,
         platforms: [String] = [],
         detectedLanguages: [String] = [],
         directDownloadURL: URL? = nil,
+        itchUploadID: Int? = nil,
         isRecommendedForPlayfolio: Bool = false,
         recommendationNoteZh: String? = nil,
         recommendationNoteEn: String? = nil
@@ -90,9 +94,11 @@ public struct DiscoveredGameUploadPreview: Codable, Sendable, Hashable, Identifi
         self.id = id
         self.name = name
         self.sizeText = sizeText
+        self.sizeBytes = sizeBytes
         self.platforms = platforms
         self.detectedLanguages = detectedLanguages
         self.directDownloadURL = directDownloadURL
+        self.itchUploadID = itchUploadID
         self.isRecommendedForPlayfolio = isRecommendedForPlayfolio
         self.recommendationNoteZh = recommendationNoteZh
         self.recommendationNoteEn = recommendationNoteEn
@@ -1287,9 +1293,11 @@ public enum GameSourceParser {
                 id: u.id,
                 name: u.name,
                 sizeText: u.sizeText,
+                sizeBytes: u.sizeBytes,
                 platforms: u.platforms,
                 detectedLanguages: u.detectedLanguages,
                 directDownloadURL: u.directDownloadURL,
+                itchUploadID: u.itchUploadID,
                 isRecommendedForPlayfolio: true,
                 recommendationNoteZh: noteZh,
                 recommendationNoteEn: noteEn

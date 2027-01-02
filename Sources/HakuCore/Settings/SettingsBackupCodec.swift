@@ -49,6 +49,9 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
     public var diagnosticLogMaxAgeDays: Int?
     public var diagnosticLogMaxSizeMB: Int?
     public var customRuntimesRootPath: String?
+    public var defaultGamesInstallPath: String?
+    public var savedGameStoragePaths: [String]?
+    public var keepDownloadedArchivesAfterImport: Bool?
 
     public init(
         appLanguage: AppLanguage,
@@ -94,7 +97,10 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
         diagnosticLogMaxSessionsPerGame: Int? = nil,
         diagnosticLogMaxAgeDays: Int? = nil,
         diagnosticLogMaxSizeMB: Int? = nil,
-        customRuntimesRootPath: String? = nil
+        customRuntimesRootPath: String? = nil,
+        defaultGamesInstallPath: String? = nil,
+        savedGameStoragePaths: [String]? = nil,
+        keepDownloadedArchivesAfterImport: Bool? = nil
     ) {
         self.appLanguage = appLanguage
         self.appAppearanceMode = appAppearanceMode
@@ -143,6 +149,9 @@ public struct HakuPlaySettingsSnapshot: Codable, Equatable, Sendable {
         self.diagnosticLogMaxAgeDays = diagnosticLogMaxAgeDays
         self.diagnosticLogMaxSizeMB = diagnosticLogMaxSizeMB
         self.customRuntimesRootPath = customRuntimesRootPath
+        self.defaultGamesInstallPath = defaultGamesInstallPath
+        self.savedGameStoragePaths = savedGameStoragePaths
+        self.keepDownloadedArchivesAfterImport = keepDownloadedArchivesAfterImport
     }
 }
 
@@ -442,7 +451,10 @@ extension AppSettings {
             diagnosticLogMaxSessionsPerGame: diagnosticLogMaxSessionsPerGame,
             diagnosticLogMaxAgeDays: diagnosticLogMaxAgeDays,
             diagnosticLogMaxSizeMB: diagnosticLogMaxSizeMB,
-            customRuntimesRootPath: customRuntimesRootPath
+            customRuntimesRootPath: customRuntimesRootPath,
+            defaultGamesInstallPath: defaultGamesInstallPath,
+            savedGameStoragePaths: savedGameStoragePaths,
+            keepDownloadedArchivesAfterImport: keepDownloadedArchivesAfterImport
         )
     }
 
@@ -527,6 +539,15 @@ extension AppSettings {
         }
         if let rtRoot = snapshot.customRuntimesRootPath {
             customRuntimesRootPath = rtRoot
+        }
+        if let gamesRoot = snapshot.defaultGamesInstallPath {
+            defaultGamesInstallPath = gamesRoot
+        }
+        if let savedRoots = snapshot.savedGameStoragePaths {
+            savedGameStoragePaths = savedRoots
+        }
+        if let keepArchives = snapshot.keepDownloadedArchivesAfterImport {
+            keepDownloadedArchivesAfterImport = keepArchives
         }
         applyCatalogSources(snapshot.catalogSources)
     }

@@ -204,3 +204,13 @@
 - [x] **现代商店 UI 与推入式详情页**：重构 [DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift)（紧凑顶栏搜索/全站搜索、扁平单层 Popover、源/平台/排序筛选、精美零源引导空态、图文封面网格、分页加载）；新增 [DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift)（Hero、运行时就绪预判、高清截图画廊+灯箱、版本与语言包预览+推荐标记、简介一键翻译含 `.translationTask`）。
 - [x] **验证**：新增 [Stage22DiscoverStoreTests.swift](Tests/HakuCoreTests/Stage22DiscoverStoreTests.swift)（7/7 通过，捕获并修复 `game_cell_data` 误分割与独立 `zh` 匹配 2 处真实 bug）；`./scripts/audit-ui-hig.sh` **13/13 PASS**；35 套件 / 230 项单测验证通过。
 - [ ] **待完成**：退出运行中的 `dist/Playfolio.app`（PID `3041`）后重建并校验双规范包（`0.9.8 build 46`）；随后推进 **阶段 D2**（外置 SSD 多存储目录管理 + 断点续传下载队列 + `WKDownloadDelegate` 应用内直下接管 + 可选 itch.io API Key 钥匙串）。
+
+---
+
+## Stage D2 (2027-01-02 PST) — 外置 SSD 多盘下载、断点续传队列、`WKDownloadDelegate` 应用内拦截与可选 `itch.io` API Key (`0.9.8 build 47`)
+- [x] **多存储目录与备份/搜索**：[SaveManager.swift](Sources/HakuCore/Library/SaveManager.swift) 支持 `customGamesRootURL` 与目标盘 `.playfolio-downloads` 暂存；[AppSettings.swift](Sources/HakuCore/Settings/AppSettings.swift) / [SettingsBackupCodec.swift](Sources/HakuCore/Settings/SettingsBackupCodec.swift) / [SettingsSearchCatalog.swift](Sources/HakuCore/Settings/SettingsSearchCatalog.swift) 接入默认路径、常用盘列表及默认关闭的 `keepDownloadedArchivesAfterImport`。
+- [x] **可选 `itch.io` API Key（纯钥匙串）**：新增 [ItchAPIClient.swift](Sources/HakuCore/Discovery/ItchAPIClient.swift)（`ItchKeychainStore` + `verifyAPIKey`/`fetchGameUploads`/`resolveDownloadURL` 非重定向防 Token 外泄 + 多语言推荐转换器）。
+- [x] **断点续传多任务下载与 `WKDownloadDelegate` 拦截**：新增 [GameDownloadManager.swift](Sources/HakuCore/Discovery/GameDownloadManager.swift)（最大 2 并发、HTTP 206 续传/200 回退、空间与挂载校验、外置盘断开暂停）与 [InAppDownloadSheet.swift](Sources/HakuPlay/Views/InAppDownloadSheet.swift)（免登录应用内下载拦截，自动接管压缩包并转入后台队列）。
+- [x] **UI 全链路打通**：[SettingsView.swift](Sources/HakuPlay/Views/SettingsView.swift) 常规页管理多盘与钥匙串 API Key；[DiscoverGamesView.swift](Sources/HakuPlay/Views/DiscoverGamesView.swift) 新增下载中心 Popover；[DiscoverGameDetailView.swift](Sources/HakuPlay/Views/DiscoverGameDetailView.swift) 支持每下载选盘、官方 API 一键直下及免登录应用内下载；[HakuPlayApp.swift](Sources/HakuPlay/HakuPlayApp.swift) 退出确认覆盖活跃下载。
+- [x] **验证**：`./scripts/audit-ui-hig.sh` **13/13 PASS**；**36/36 测试套件验证全绿**（新增 [Stage23DiscoverDownloadsAndItchTests.swift](Tests/HakuCoreTests/Stage23DiscoverDownloadsAndItchTests.swift) 7/7 全过；`Stage1Companion` 独立复测 14/14 含真实 Wine Rosetta 2 证明通过）。
+- [ ] **待完成**：构建并校验双规范包（`0.9.8 build 47`），随后实机验收阶段 D1+D2 或进入 **阶段 D3**（已安装游戏更新检测、封面回填游戏库、GitHub Releases 源与日文站接管）。

@@ -3,8 +3,9 @@ import Foundation
 public struct SaveManager: Sendable {
     public let baseDirectoryURL: URL
     public var customRuntimesRootURL: URL?
+    public var customGamesRootURL: URL?
 
-    public init(baseDirectoryURL: URL? = nil, customRuntimesRootURL: URL? = nil) {
+    public init(baseDirectoryURL: URL? = nil, customRuntimesRootURL: URL? = nil, customGamesRootURL: URL? = nil) {
         if let baseDirectoryURL {
             self.baseDirectoryURL = baseDirectoryURL
         } else {
@@ -13,6 +14,7 @@ public struct SaveManager: Sendable {
             self.baseDirectoryURL = appSupport.appendingPathComponent("HakuPlay", isDirectory: true)
         }
         self.customRuntimesRootURL = customRuntimesRootURL
+        self.customGamesRootURL = customGamesRootURL
     }
 
     public var savesRootURL: URL {
@@ -24,7 +26,15 @@ public struct SaveManager: Sendable {
     }
 
     public var importedGamesRootURL: URL {
-        baseDirectoryURL.appendingPathComponent("Games", isDirectory: true)
+        if let customGamesRootURL {
+            return customGamesRootURL.standardizedFileURL
+        }
+        return baseDirectoryURL.appendingPathComponent("Games", isDirectory: true)
+    }
+
+    public func downloadsStagingDirectory(for installRoot: URL? = nil) -> URL {
+        let root = (installRoot ?? importedGamesRootURL).standardizedFileURL
+        return root.appendingPathComponent(".playfolio-downloads", isDirectory: true)
     }
 
     public var runtimesRootURL: URL {

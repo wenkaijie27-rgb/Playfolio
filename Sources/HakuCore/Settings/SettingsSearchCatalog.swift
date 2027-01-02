@@ -6,6 +6,9 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
     case keepResidentInMenuBar
     case confirmQuitWithRunningGames
     case customRuntimesRootPath
+    case defaultGamesInstallPath
+    case keepDownloadedArchivesAfterImport
+    case itchAccountAPIKey
     case autoCheckAppUpdates
     case autoDownloadAppUpdates
     case persistentSigning
@@ -72,6 +75,8 @@ public enum SettingsSearchItemID: String, CaseIterable, Identifiable, Sendable {
         case .keepResidentInMenuBar: "section-resident"
         case .confirmQuitWithRunningGames: "section-quit-confirm"
         case .customRuntimesRootPath: "section-resident"
+        case .defaultGamesInstallPath, .keepDownloadedArchivesAfterImport: "section-game-storage"
+        case .itchAccountAPIKey: "section-itch-account"
         case .autoCheckAppUpdates, .autoDownloadAppUpdates, .persistentSigning, .signingP12Transfer: "section-updates"
         case .screenRecordingPermission, .accessibilityPermission: "section-permissions"
         case .settingsBackup, .restoreAllDefaults: "section-backup"
@@ -158,6 +163,33 @@ public enum SettingsSearchCatalog {
             subtitleZh: "可在「运行时管理」中将外置引擎迁移至外置硬盘",
             subtitleEn: "Move managed runtimes to an external drive in Runtime Manager",
             keywords: ["runtime", "storage", "external", "drive", "disk", "path", "外置", "硬盘", "目录", "路径", "迁移", "存储"],
+            isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .defaultGamesInstallPath,
+            categoryZh: "通用", categoryEn: "General",
+            titleZh: "游戏下载与默认安装目录（外置 SSD）", titleEn: "Default Game Download & Install Folder",
+            subtitleZh: "下载临时文件直接写入目标盘，支持管理多个外置 SSD 路径",
+            subtitleEn: "Stages downloads directly on the chosen volume and manages multiple external SSD paths",
+            keywords: ["ssd", "外置", "下载路径", "安装目录", "存储", "download", "storage", "external", "drive", "install", "folder"],
+            isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .keepDownloadedArchivesAfterImport,
+            categoryZh: "通用", categoryEn: "General",
+            titleZh: "导入后保留原始下载压缩包", titleEn: "Keep Downloaded Archives After Import",
+            subtitleZh: "默认关闭（解压入库成功后自动删除临时压缩包以节省空间）",
+            subtitleEn: "Off by default (removes temporary archive after successful import to save space)",
+            keywords: ["压缩包", "archive", "cleanup", "delete", "zip", "空间", "下载", "保留"],
+            isAdvanced: false, targetSection: "general"
+        ),
+        SettingsSearchDescriptor(
+            id: .itchAccountAPIKey,
+            categoryZh: "通用", categoryEn: "General",
+            titleZh: "itch.io 账号连接（API Key）", titleEn: "itch.io Account Connection (API Key)",
+            subtitleZh: "仅保存在 macOS 钥匙串（不进备份/日志），启用纯原生多版本一键直下",
+            subtitleEn: "Stored only in macOS Keychain (never in backups/logs) for native multi-build downloads",
+            keywords: ["itch", "itch.io", "api key", "钥匙串", "keychain", "账号", "account", "download", "登录"],
             isAdvanced: false, targetSection: "general"
         ),
         SettingsSearchDescriptor(

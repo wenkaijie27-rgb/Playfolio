@@ -70,6 +70,9 @@ public final class AppSettings {
         var diagnosticLogMaxAgeDays: Int = 14
         var diagnosticLogMaxSizeMB: Int = 5
         var customRuntimesRootPath: String = ""
+        var defaultGamesInstallPath: String = ""
+        var savedGameStoragePaths: [String] = []
+        var keepDownloadedArchivesAfterImport: Bool = false
 
         init() {}
 
@@ -121,6 +124,9 @@ public final class AppSettings {
             diagnosticLogMaxAgeDays = try c.decodeIfPresent(Int.self, forKey: .diagnosticLogMaxAgeDays) ?? 14
             diagnosticLogMaxSizeMB = try c.decodeIfPresent(Int.self, forKey: .diagnosticLogMaxSizeMB) ?? 5
             customRuntimesRootPath = try c.decodeIfPresent(String.self, forKey: .customRuntimesRootPath) ?? ""
+            defaultGamesInstallPath = try c.decodeIfPresent(String.self, forKey: .defaultGamesInstallPath) ?? ""
+            savedGameStoragePaths = try c.decodeIfPresent([String].self, forKey: .savedGameStoragePaths) ?? []
+            keepDownloadedArchivesAfterImport = try c.decodeIfPresent(Bool.self, forKey: .keepDownloadedArchivesAfterImport) ?? false
         }
     }
 
@@ -312,6 +318,18 @@ public final class AppSettings {
         didSet { storedPayload.customRuntimesRootPath = customRuntimesRootPath; persistPayload() }
     }
 
+    public var defaultGamesInstallPath: String {
+        didSet { storedPayload.defaultGamesInstallPath = defaultGamesInstallPath; persistPayload() }
+    }
+
+    public var savedGameStoragePaths: [String] {
+        didSet { storedPayload.savedGameStoragePaths = savedGameStoragePaths; persistPayload() }
+    }
+
+    public var keepDownloadedArchivesAfterImport: Bool {
+        didSet { storedPayload.keepDownloadedArchivesAfterImport = keepDownloadedArchivesAfterImport; persistPayload() }
+    }
+
     public var enableLocalMCPServer: Bool {
         didSet { storedPayload.enableLocalMCPServer = enableLocalMCPServer; persistPayload() }
     }
@@ -420,6 +438,9 @@ public final class AppSettings {
         self.diagnosticLogMaxAgeDays = normalizedPayload.diagnosticLogMaxAgeDays
         self.diagnosticLogMaxSizeMB = normalizedPayload.diagnosticLogMaxSizeMB
         self.customRuntimesRootPath = normalizedPayload.customRuntimesRootPath
+        self.defaultGamesInstallPath = normalizedPayload.defaultGamesInstallPath
+        self.savedGameStoragePaths = normalizedPayload.savedGameStoragePaths
+        self.keepDownloadedArchivesAfterImport = normalizedPayload.keepDownloadedArchivesAfterImport
         self.isLoading = false
     }
 
@@ -501,6 +522,9 @@ public final class AppSettings {
         buttonHoverStyle = .appleTVParallax
         keepResidentInMenuBar = true
         confirmQuitWithRunningGames = true
+        defaultGamesInstallPath = ""
+        savedGameStoragePaths = []
+        keepDownloadedArchivesAfterImport = false
         if preservingOnboarding {
             hasCompletedOnboarding = prevOnboarding
         }
@@ -559,6 +583,9 @@ public final class AppSettings {
         appLanguage = .system
         keepResidentInMenuBar = true
         confirmQuitWithRunningGames = true
+        defaultGamesInstallPath = ""
+        savedGameStoragePaths = []
+        keepDownloadedArchivesAfterImport = false
         autoCheckAppUpdates = true
         autoDownloadAppUpdates = true
         showAdvancedDeveloperTools = false

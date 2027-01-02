@@ -114,7 +114,11 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let running = appState.activeSessions.filter(\.isRunning)
-        guard !running.isEmpty, appState.settings.confirmQuitWithRunningGames else {
+        let activeDownloads = appState.downloadManager.activeTaskCount
+        let shouldConfirmGames = !running.isEmpty && appState.settings.confirmQuitWithRunningGames
+        let shouldConfirmDownloads = activeDownloads > 0
+
+        guard shouldConfirmGames || shouldConfirmDownloads else {
             return .terminateNow
         }
 
@@ -124,17 +128,43 @@ final class HakuAppDelegate: NSObject, NSApplicationDelegate {
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L10n.t(
-            "仍有 \(running.count) 款游戏正在运行",
-            "\(running.count) game(s) are still running"
-            , lang
-        )
-        alert.informativeText = L10n.t(
-            "退出 \(PlayfolioBrand.name) 将同时结束这些游戏及其兼容层进程，未保存的进度可能会丢失：\n\(gameList)\(moreSuffix)",
-            "Quitting \(PlayfolioBrand.name) will also terminate these games and their runtime processes. Unsaved progress may be lost:\n\(gameList)\(moreSuffix)",
-            lang
-        )
-        alert.addButton(withTitle: L10n.t("退出并结束游戏", "Quit & Stop Games", lang))
+        if shouldConfirmGames && shouldConfirmDownloads {
+            alert.messageText = L10n.t(
+                "仍有 \(running.count) 款游戏运行中、\(activeDownloads) 个下载任务进行中",
+                "\(running.count) game(s) running and \(activeDownloads) download(s) active",
+                lang
+            )
+            alert.informativeText = L10n.t(
+                "退出 \(PlayfolioBrand.name) 将结束这些游戏并暂停下载任务：\n\(gameList)\(moreSuffix)",
+                "Quitting \(PlayfolioBrand.name) will stop these games and interrupt active downloads:\n\(gameList)\(moreSuffix)",
+                lang
+            )
+            alert.addButton(withTitle: L10n.t("仍然退出", "Quit Anyway", lang))
+        } else if shouldConfirmDownloads {
+            alert.messageText = L10n.t(
+                "仍有 \(activeDownloads) 个游戏下载任务进行中",
+                "\(activeDownloads) game download(s) are still in progress",
+                lang
+            )
+            alert.informativeText = L10n.t(
+                "现在退出将中断当前下载（直链任务可在下次重新开始，网页拦截任务需重新点击下载）。",
+                "Quitting now will interrupt active downloads.",
+                lang
+            )
+            alert.addButton(withTitle: L10n.t("中断并退出", "Interrupt & Quit", lang))
+        } else {
+            alert.messageText = L10n.t(
+                "仍有 \(running.count) 款游戏正在运行",
+                "\(running.count) game(s) are still running",
+                lang
+            )
+            alert.informativeText = L10n.t(
+                "退出 \(PlayfolioBrand.name) 将同时结束这些游戏及其兼容层进程，未保存的进度可能会丢失：\n\(gameList)\(moreSuffix)",
+                "Quitting \(PlayfolioBrand.name) will also terminate these games and their runtime processes. Unsaved progress may be lost:\n\(gameList)\(moreSuffix)",
+                lang
+            )
+            alert.addButton(withTitle: L10n.t("退出并结束游戏", "Quit & Stop Games", lang))
+        }
         alert.addButton(withTitle: L10n.t("取消", "Cancel", lang))
 
         if let hostWindow = NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized && $0.level == .normal }) ?? NSApp.mainWindow {

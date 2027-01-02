@@ -16,6 +16,11 @@ final class DiscoverGameDetailViewModel: ObservableObject {
     @Published var showingTranslation = false
     @Published var lightboxIndex: Int?
     @Published var showLightboxSheet = false
+    @Published var showInAppDownloadSheet = false
+    @Published var selectedDestinationPath: String = ""
+    @Published var officialUploads: [DiscoveredGameUploadPreview] = []
+    @Published var uploadsSourceNote: String?
+    @Published var isStartingUploadDownload = false
     @Published var appleTaskConfig: TranslationSession.Configuration?
     @Published var applePendingText: String?
 
@@ -107,7 +112,10 @@ struct DiscoverGameDetailView: View {
         return tags.isEmpty ? item.tags : tags
     }
     private var effectiveUploads: [DiscoveredGameUploadPreview] {
-        vm.detail?.uploads ?? item.variants
+        if !vm.officialUploads.isEmpty {
+            return vm.officialUploads
+        }
+        return vm.detail?.uploads ?? item.variants
     }
     private var effectiveScreenshots: [URL] {
         vm.detail?.screenshots ?? item.screenshots
@@ -177,14 +185,31 @@ struct DiscoverGameDetailView: View {
             }
         }
         .onAppear {
+            if vm.selectedDestinationPath.isEmpty {
+                vm.selectedDestinationPath = appState.effectiveGamesInstallRootURL().path
+            }
             vm.load(item: item, lang: lang)
+        }
+        .onChange(of: vm.detail?.itchGameID) { _, newGameID in
+            guard let gameID = newGameID, item.isItchIOGame else { return }
+            fetchOfficialUploadsIfPossible(gameID: gameID)
         }
         .onChange(of: item.id) { _, _ in
             vm.resetTranslation()
+            vm.officialUploads = []
+            vm.uploadsSourceNote = nil
             vm.load(item: item, lang: lang, force: true)
         }
         .sheet(isPresented: $vm.showLightboxSheet) {
             screenshotLightboxSheet
+        }
+        .sheet(isPresented: $vm.showInAppDownloadSheet) {
+            InAppDownloadSheet(
+                initialURL: item.pageURL,
+                gameTitle: effectiveTitle,
+                coverImageURL: effectiveCover,
+                initialDestinationPath: vm.selectedDestinationPath
+            )
         }
         .translationTask(vm.appleTaskConfig) { session in
             let textToTranslate = await MainActor.run { vm.applePendingText }
@@ -332,31 +357,50 @@ struct DiscoverGameDetailView: View {
 
     @ViewBuilder
     private var primaryActionRow: some View {
+        let locations = appState.storageLocations()
         let preferredDirectURL = item.directDownloadURL
             ?? effectiveUploads.first(where: { $0.isRecommendedForPlayfolio && $0.directDownloadURL != nil })?.directDownloadURL
             ?? effectiveUploads.first(where: { $0.directDownloadURL != nil })?.directDownloadURL
+        let preferredItchUpload = effectiveUploads.first(where: { $0.isRecommendedForPlayfolio && $0.itchUploadID != nil })
+            ?? effectiveUploads.first(where: { $0.itchUploadID != nil })
+        let resolvedItchGameID = vm.detail?.itchGameID ?? item.itchGameID
 
-        VStack(alignment: .leading, spacing: 6) {
-            if let progress = appState.directDownloadProgress {
-                HStack(spacing: 10) {
-                    ProgressView(value: progress)
-                        .tint(Color.accentColor)
-                        .frame(maxWidth: 260)
-                    Text(appState.directDownloadDetail)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Button(t("取消", "Cancel")) {
-                        appState.cancelDirectDownload()
+        VStack(alignment: .leading, spacing: 8) {
+            // Install destination selector (external SSD first-class citizen)
+            HStack(spacing: 6) {
+                Image(systemName: "externaldrive.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(t("安装至：", "Install to:"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $vm.selectedDestinationPath) {
+                    ForEach(locations) { loc in
+                        let free = loc.formattedFreeSpace.map { " · \($0)" } ?? (loc.isMounted ? "" : " · \(t("离线", "Offline"))")
+                        let name = loc.isBuiltInDefault ? t("内置默认", "Built-in Default") : loc.displayName
+                        Text("\(name)\(free)").tag(loc.path)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(.red)
                 }
-            } else if let directURL = preferredDirectURL {
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+
+            if let directURL = preferredDirectURL {
                 HStack(spacing: 10) {
                     Button {
-                        appState.downloadAndImportDirectURL(directURL.absoluteString)
+                        let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                        appState.enqueueDirectDownload(
+                            url: directURL,
+                            title: effectiveTitle,
+                            fileName: nil,
+                            pageURL: item.pageURL,
+                            coverImageURL: effectiveCover,
+                            destinationRootPath: dest,
+                            expectedBytes: nil,
+                            authHeader: nil
+                        )
                     } label: {
                         Label(t("一键下载并导入", "Download & Import"), systemImage: "arrow.down.circle.fill")
                     }
@@ -368,27 +412,52 @@ struct DiscoverGameDetailView: View {
                     }
                     .buttonStyle(.bordered)
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 10) {
-                        Link(destination: item.pageURL) {
-                            Label(t("前往官方页面下载 ↗", "Download on Official Page ↗"), systemImage: "arrow.up.right.square.fill")
+            } else if let itchUpload = preferredItchUpload, let gid = resolvedItchGameID, appState.hasStoredItchAPIKey {
+                HStack(spacing: 10) {
+                    Button {
+                        vm.isStartingUploadDownload = true
+                        let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                        Task {
+                            _ = await appState.startItchUploadDownload(
+                                game: item,
+                                gameID: gid,
+                                upload: itchUpload,
+                                destinationRootPath: dest
+                            )
+                            vm.isStartingUploadDownload = false
                         }
-                        .buttonStyle(.borderedProminent)
-
-                        if let devlog = vm.detail?.devlogURL {
-                            Link(destination: devlog) {
-                                Label(t("更新日志", "Devlog"), systemImage: "newspaper")
-                            }
-                            .buttonStyle(.bordered)
+                    } label: {
+                        if vm.isStartingUploadDownload {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(t("一键原生下载推荐版", "Download Recommended"), systemImage: "arrow.down.circle.fill")
                         }
                     }
-                    Text(t(
-                        "当前为阶段 D1 商店预览：应用内下载拦截与个人 itch.io API Key 纯原生直下将在阶段 D2 接入；下载完成后拖入 Playfolio 即可自动识别运行。",
-                        "Stage D1 preview: in-app download interception and optional itch.io API key native downloads arrive in Stage D2. Drop downloaded archives onto Playfolio to import."
-                    ))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(vm.isStartingUploadDownload)
+
+                    Button {
+                        vm.showInAppDownloadSheet = true
+                    } label: {
+                        Label(t("应用内浏览页...", "In-App Page..."), systemImage: "macwindow")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Button {
+                        vm.showInAppDownloadSheet = true
+                    } label: {
+                        Label(t("应用内下载 / 选择版本", "In-App Download / Choose Build"), systemImage: "arrow.down.app.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    if let devlog = vm.detail?.devlogURL {
+                        Link(destination: devlog) {
+                            Label(t("更新日志", "Devlog"), systemImage: "newspaper")
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             }
         }
@@ -534,6 +603,12 @@ struct DiscoverGameDetailView: View {
                 }
             }
 
+            if let note = vm.uploadsSourceNote, !note.isEmpty {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             if !effectiveUploads.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(effectiveUploads) { upload in
@@ -615,17 +690,49 @@ struct DiscoverGameDetailView: View {
 
             if let dl = upload.directDownloadURL {
                 Button {
-                    appState.downloadAndImportDirectURL(dl.absoluteString)
+                    let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                    appState.enqueueDirectDownload(
+                        url: dl,
+                        title: "\(effectiveTitle) · \(upload.name)",
+                        fileName: upload.name,
+                        pageURL: item.pageURL,
+                        coverImageURL: effectiveCover,
+                        destinationRootPath: dest,
+                        expectedBytes: upload.sizeBytes,
+                        authHeader: nil
+                    )
                 } label: {
                     Label(t("下载", "Download"), systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(appState.directDownloadProgress != nil)
+            } else if upload.itchUploadID != nil, let gid = vm.detail?.itchGameID ?? item.itchGameID, appState.hasStoredItchAPIKey {
+                Button {
+                    let dest = vm.selectedDestinationPath.isEmpty ? nil : vm.selectedDestinationPath
+                    vm.isStartingUploadDownload = true
+                    Task {
+                        _ = await appState.startItchUploadDownload(
+                            game: item,
+                            gameID: gid,
+                            upload: upload,
+                            destinationRootPath: dest
+                        )
+                        vm.isStartingUploadDownload = false
+                    }
+                } label: {
+                    Label(t("直接下载", "Download"), systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(vm.isStartingUploadDownload)
             } else {
-                Text(t("阶段 D2 直下", "Stage D2"))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                Button {
+                    vm.showInAppDownloadSheet = true
+                } label: {
+                    Label(t("应用内获取", "In-App"), systemImage: "arrow.down.app")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
         .padding(11)
@@ -780,7 +887,36 @@ struct DiscoverGameDetailView: View {
         .frame(minWidth: 720, minHeight: 500)
     }
 
-    // MARK: - Translation Helpers
+    // MARK: - Translation & Official API Helpers
+
+    private func fetchOfficialUploadsIfPossible(gameID: Int) {
+        guard let apiKey = appState.currentItchAPIKey() else { return }
+        let tags = effectiveTags
+        let hint = item.engineHint ?? vm.detail?.genre
+        Task {
+            do {
+                let records = try await ItchAPIClient.fetchGameUploads(gameID: gameID, apiKey: apiKey)
+                let previews = ItchAPIClient.convertToUploadPreviews(records, tags: tags, engineHint: hint)
+                await MainActor.run {
+                    if !previews.isEmpty {
+                        vm.officialUploads = previews
+                        vm.uploadsSourceNote = t(
+                            "已通过 itch.io 官方 API 实时读取 \(previews.count) 个构建版本，可直接一键原生下载。",
+                            "Loaded \(previews.count) build(s) via official itch.io API — ready for native 1-click download."
+                        )
+                    }
+                }
+            } catch {
+                let msg = (error as? ItchAPIError)?.localizedDescription(lang) ?? error.localizedDescription
+                await MainActor.run {
+                    vm.uploadsSourceNote = t(
+                        "官方 API 读取失败（\(msg)），已回退至公开页面解析，仍可使用应用内下载。",
+                        "API lookup failed (\(msg)). Showing public page entries — use In-App Download to proceed."
+                    )
+                }
+            }
+        }
+    }
 
     private func triggerDescriptionTranslation() {
         let text = effectiveDescription.trimmingCharacters(in: .whitespacesAndNewlines)

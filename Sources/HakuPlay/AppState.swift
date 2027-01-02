@@ -209,7 +209,7 @@ public final class AppState {
     public var installLogText: String = ""
     public var showingOnboarding: Bool = false
 
-    // BYOS Game Discovery & Direct URL Download
+    // BYOS Game Discovery, Direct URL & Multi-Volume Downloads
     public var discoveredItems: [DiscoveredGameItem] = []
     public var isFetchingSources: Bool = false
     public var isLoadingMoreSources: Bool = false
@@ -219,6 +219,13 @@ public final class AppState {
     public var discoverSearchFocusTick: Int = 0
     public var directDownloadProgress: Double?
     public var directDownloadDetail: String = ""
+    public let downloadManager = GameDownloadManager()
+    public let inAppWebDownloadCoordinator = InAppWebDownloadCoordinator()
+    public var itchConnectedProfile: ItchUserProfile?
+    public var hasStoredItchAPIKey: Bool = false
+    public var isVerifyingItchKey: Bool = false
+    public var itchKeyError: String?
+    private let itchKeyStore: ItchAPIKeyStoring = ItchKeychainStore.shared
     private var discoverSourcePages: [String: Int] = [:]
     public var activeSessions: [RunningSession] = [] {
         didSet {
@@ -318,7 +325,9 @@ public final class AppState {
     public init() {
         let customRuntimesStr = settings.customRuntimesRootPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let customRuntimesURL = customRuntimesStr.isEmpty ? nil : URL(fileURLWithPath: customRuntimesStr, isDirectory: true)
-        let saveMgr = SaveManager(customRuntimesRootURL: customRuntimesURL)
+        let customGamesStr = settings.defaultGamesInstallPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customGamesURL = customGamesStr.isEmpty ? nil : URL(fileURLWithPath: customGamesStr, isDirectory: true)
+        let saveMgr = SaveManager(customRuntimesRootURL: customRuntimesURL, customGamesRootURL: customGamesURL)
         let hw = HardwareProfile.current()
         let initialPolicy = DiagnosticRetentionPolicy(
             maxSessionsPerGame: settings.diagnosticLogMaxSessionsPerGame,
@@ -353,6 +362,13 @@ public final class AppState {
         } else {
             self.translationSettings = TranslationSettings()
         }
+        self.inAppWebDownloadCoordinator.downloadManager = self.downloadManager
+        self.downloadManager.onDownloadReadyForImport = { [weak self] taskID, fileURL, destRoot, title in
+            Task { @MainActor [weak self] in
+                await self?.importDownloadedArchive(taskID: taskID, archiveURL: fileURL, destinationRoot: destRoot, suggestedTitle: title)
+            }
+        }
+        self.loadItchKeyStatusOnLaunch()
         self.parallaxStore.hoverStyle = settings.buttonHoverStyle
         self.parallaxStore.hoverStyle = settings.buttonHoverStyle
         self.telemetryMonitor.onTelemetryUpdated = { [weak self] in
@@ -1153,12 +1169,24 @@ public final class AppState {
     }
 
     private func importArchive(at archiveURL: URL) async {
+        let installRoot = effectiveGamesInstallRootURL()
+        if !StorageVolumeInspector.isPathVolumeMounted(installRoot.path) {
+            bannerError = t(
+                "默认游戏安装盘未连接：\(installRoot.path)。请先插入外置硬盘或在「设置 → 通用」切换安装目录。",
+                "Default games volume is not mounted: \(installRoot.path). Reconnect the drive or change the install folder in Settings → General."
+            )
+            return
+        }
+
         isBusy = true
-        busyMessage = "Extracting \(archiveURL.lastPathComponent) (detecting Shift-JIS/GBK/UTF-8)..."
+        busyMessage = t(
+            "正在解压 \(archiveURL.lastPathComponent)（自动检测 Shift-JIS/GBK/UTF-8）...",
+            "Extracting \(archiveURL.lastPathComponent) (detecting Shift-JIS/GBK/UTF-8)..."
+        )
         defer { isBusy = false; busyMessage = "" }
 
         let baseName = archiveURL.deletingPathExtension().lastPathComponent
-        let dest = saveManager.importedGamesRootURL.appendingPathComponent("\(baseName)-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let dest = installRoot.appendingPathComponent("\(baseName)-\(UUID().uuidString.prefix(6))", isDirectory: true)
 
         do {
             let extractor = archiveExtractor
@@ -3186,45 +3214,22 @@ public final class AppState {
         return try await translator.translate(text, sourceOverride: .auto)
     }
 
-    public func downloadAndImportDirectURL(_ urlString: String) {
+    public func downloadAndImportDirectURL(_ urlString: String, destinationRootPath: String? = nil) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             bannerError = t("请输入以 http:// 或 https:// 开头的直链 URL", "Please enter a valid http:// or https:// download URL.")
             return
         }
-        guard directDownloadTask == nil else { return }
-
-        directDownloadProgress = 0.0
-        directDownloadDetail = t("正在连接服务器...", "Connecting...")
-
-        directDownloadTask = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                self.directDownloadTask = nil
-                self.directDownloadProgress = nil
-                self.directDownloadDetail = ""
-            }
-            do {
-                let tempFile = try await GameDirectDownloader.download(from: url) { [weak self] ratio, detail in
-                    Task { @MainActor [weak self] in
-                        self?.directDownloadProgress = ratio
-                        self?.directDownloadDetail = detail
-                    }
-                }
-                await self.importURL(tempFile)
-                try? FileManager.default.removeItem(at: tempFile)
-                self.selectedSidebar = .allGames
-            } catch {
-                let nsError = error as NSError
-                let isCancel = error is CancellationError
-                    || Task.isCancelled
-                    || (error as? URLError)?.code == .cancelled
-                    || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
-                if !isCancel {
-                    self.bannerError = error.localizedDescription
-                }
-            }
-        }
+        enqueueDirectDownload(
+            url: url,
+            title: nil,
+            fileName: nil,
+            pageURL: nil,
+            coverImageURL: nil,
+            destinationRootPath: destinationRootPath,
+            expectedBytes: nil,
+            authHeader: nil
+        )
     }
 
     public func cancelDirectDownload() {
@@ -3232,6 +3237,318 @@ public final class AppState {
         directDownloadTask = nil
         directDownloadProgress = nil
         directDownloadDetail = ""
+    }
+
+    // MARK: - Multi-Volume Storage & Unified Download Pipeline (Stage D2)
+
+    public func builtInGamesRootURL() -> URL {
+        saveManager.baseDirectoryURL.appendingPathComponent("Games", isDirectory: true)
+    }
+
+    public func effectiveGamesInstallRootURL(overridePath: String? = nil) -> URL {
+        let raw = (overridePath ?? settings.defaultGamesInstallPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty {
+            return builtInGamesRootURL()
+        }
+        return URL(fileURLWithPath: raw, isDirectory: true).standardizedFileURL
+    }
+
+    public func rebuildStorageRootForGames() {
+        let trimmed = settings.defaultGamesInstallPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        saveManager.customGamesRootURL = trimmed.isEmpty ? nil : URL(fileURLWithPath: trimmed, isDirectory: true)
+    }
+
+    public func storageLocations() -> [StorageVolumeStatus] {
+        StorageVolumeInspector.inspectLocations(
+            defaultPath: settings.defaultGamesInstallPath,
+            savedPaths: settings.savedGameStoragePaths,
+            builtInDefaultURL: builtInGamesRootURL()
+        )
+    }
+
+    public func setDefaultGamesInstallPath(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let std = trimmed.isEmpty ? "" : URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        recordSettingsChange(scope: .general, titleZh: "切换默认游戏安装目录", titleEn: "Change Default Games Folder") {
+            settings.defaultGamesInstallPath = std
+            if !std.isEmpty && std != builtInGamesRootURL().standardizedFileURL.path {
+                if !settings.savedGameStoragePaths.contains(std) {
+                    settings.savedGameStoragePaths.append(std)
+                }
+            }
+            rebuildStorageRootForGames()
+        }
+    }
+
+    public func removeSavedGameStoragePath(_ path: String) {
+        let std = URL(fileURLWithPath: path).standardizedFileURL.path
+        recordSettingsChange(scope: .general, titleZh: "移除常用存储位置", titleEn: "Remove Storage Location") {
+            settings.savedGameStoragePaths.removeAll { URL(fileURLWithPath: $0).standardizedFileURL.path == std }
+            if !settings.defaultGamesInstallPath.isEmpty &&
+                URL(fileURLWithPath: settings.defaultGamesInstallPath).standardizedFileURL.path == std {
+                settings.defaultGamesInstallPath = ""
+                rebuildStorageRootForGames()
+            }
+        }
+    }
+
+    public func pickDefaultGamesInstallFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = t("选择游戏安装目录", "Choose Games Install Folder")
+        panel.prompt = t("设为默认安装目录", "Set as Default")
+        panel.message = t("选择用于下载和存放游戏的目标文件夹（支持外置 SSD）", "Choose a folder to download and store games (external SSD supported)")
+        FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in
+            guard let self, response == .OK, let url = urls.first else { return }
+            self.setDefaultGamesInstallPath(url.path)
+            self.showToast(self.t("已设为默认安装目录：\(url.lastPathComponent)", "Default install folder set: \(url.lastPathComponent)"))
+        }
+    }
+
+    public func addSavedGameStorageFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = t("添加常用游戏存储位置", "Add Game Storage Location")
+        panel.prompt = t("添加存储位置", "Add Location")
+        panel.message = t("添加常用内置或外置 SSD 目录，下载游戏时可随时切换", "Add an internal or external SSD location to choose during downloads")
+        FilePanelPresenter.presentOpen(panel) { [weak self] response, urls in
+            guard let self, response == .OK, let url = urls.first else { return }
+            let std = url.standardizedFileURL.path
+            self.recordSettingsChange(scope: .general, titleZh: "添加常用存储位置", titleEn: "Add Storage Location") {
+                if !self.settings.savedGameStoragePaths.contains(std) && std != self.builtInGamesRootURL().standardizedFileURL.path {
+                    self.settings.savedGameStoragePaths.append(std)
+                }
+            }
+            self.showToast(self.t("已添加存储位置：\(url.lastPathComponent)", "Added storage location: \(url.lastPathComponent)"))
+        }
+    }
+
+    @discardableResult
+    public func enqueueDirectDownload(
+        url: URL,
+        title: String? = nil,
+        fileName: String? = nil,
+        pageURL: URL? = nil,
+        coverImageURL: URL? = nil,
+        destinationRootPath: String? = nil,
+        expectedBytes: Int64? = nil,
+        authHeader: String? = nil
+    ) -> UUID? {
+        let destRoot = effectiveGamesInstallRootURL(overridePath: destinationRootPath)
+        switch StorageVolumeInspector.checkSpace(at: destRoot, expectedBytes: expectedBytes ?? 0) {
+        case .unmounted(let path):
+            bannerError = t(
+                "找不到目标磁盘路径：\(path)。请先插入外置硬盘或选择其他安装目录。",
+                "Target volume is not mounted: \(path). Reconnect the drive or choose another folder."
+            )
+            return nil
+        case .insufficientSpace(let available, let required):
+            let availStr = ByteCountFormatter.string(fromByteCount: available, countStyle: .file)
+            let reqStr = ByteCountFormatter.string(fromByteCount: required, countStyle: .file)
+            bannerError = t(
+                "目标磁盘空间不足（剩余 \(availStr)，建议至少 \(reqStr)）。",
+                "Not enough space on target drive (\(availStr) free, \(reqStr) recommended)."
+            )
+            return nil
+        case .ok:
+            break
+        }
+
+        let id = downloadManager.enqueueHTTPDownload(
+            url: url,
+            title: title,
+            fileName: fileName,
+            pageURL: pageURL,
+            coverImageURL: coverImageURL,
+            destinationRoot: destRoot,
+            expectedBytes: expectedBytes,
+            authHeader: authHeader
+        )
+        let label = title ?? fileName ?? url.lastPathComponent
+        showToast(t("已加入下载队列：「\(label)」", "Queued download: \"\(label)\""))
+        return id
+    }
+
+    public func startItchUploadDownload(
+        game: DiscoveredGameItem,
+        gameID: Int,
+        upload: DiscoveredGameUploadPreview,
+        destinationRootPath: String? = nil
+    ) async -> Bool {
+        guard let uploadID = upload.itchUploadID else {
+            bannerError = t("该版本缺少官方上传 ID，请改用「应用内下载 / 选择版本」。", "This build lacks an official upload ID. Use In-App Download instead.")
+            return false
+        }
+        guard let apiKey = currentItchAPIKey() else {
+            bannerError = t("请先在「设置 → 通用 → itch.io 账号连接」配置 API Key，或使用「应用内下载 / 选择版本」。", "Add your itch.io API key in Settings → General, or use In-App Download.")
+            return false
+        }
+        do {
+            let resolved = try await ItchAPIClient.resolveDownloadURL(gameID: gameID, uploadID: uploadID, apiKey: apiKey)
+            let queued = enqueueDirectDownload(
+                url: resolved.url,
+                title: "\(game.title) · \(upload.name)",
+                fileName: upload.name,
+                pageURL: game.pageURL,
+                coverImageURL: game.coverImageURL,
+                destinationRootPath: destinationRootPath,
+                expectedBytes: upload.sizeBytes,
+                authHeader: resolved.authHeader
+            )
+            return queued != nil
+        } catch {
+            if let apiErr = error as? ItchAPIError {
+                bannerError = apiErr.localizedDescription(lang)
+            } else {
+                bannerError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    public func importDownloadedArchive(
+        taskID: UUID,
+        archiveURL: URL,
+        destinationRoot: URL,
+        suggestedTitle: String
+    ) async {
+        let fm = FileManager.default
+        let ext = archiveURL.pathExtension.lowercased()
+        let baseName = GameDownloadManager.sanitizeFileName(archiveURL.deletingPathExtension().lastPathComponent)
+        let shortID = String(UUID().uuidString.prefix(6))
+        let targetDir = destinationRoot.standardizedFileURL.appendingPathComponent("\(baseName)-\(shortID)", isDirectory: true)
+        let keepArchive = settings.keepDownloadedArchivesAfterImport
+
+        do {
+            let extractResult: ArchiveExtractionResult?
+            if ["zip", "7z", "rar"].contains(ext) {
+                downloadManager.updateStage(id: taskID, stage: .extracting, progress: 1.0)
+                let extractor = archiveExtractor
+                extractResult = try await Task.detached(priority: .userInitiated) {
+                    try extractor.extract(archiveURL: archiveURL, to: targetDir)
+                }.value
+            } else {
+                // Single runnable file (e.g. .exe / .swf)
+                try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                let destFile = targetDir.appendingPathComponent(archiveURL.lastPathComponent)
+                try fm.moveItem(at: archiveURL, to: destFile)
+                extractResult = nil
+            }
+
+            downloadManager.updateStage(id: taskID, stage: .importing, progress: 1.0)
+            let scanRoot = extractResult?.destinationURL ?? targetDir
+            let scanner = fingerprinter
+            let results = try await Task.detached(priority: .userInitiated) {
+                try scanner.scanBatch(at: scanRoot)
+            }.value
+
+            guard !results.isEmpty else {
+                downloadManager.updateStage(id: taskID, stage: .failed(t("未在压缩包内识别出可运行游戏", "No runnable game detected inside archive")))
+                return
+            }
+
+            var lastEntry: GameEntry?
+            for fp in results {
+                let entry = makeGameEntry(from: fp)
+                try await libraryStore.addOrUpdate(entry)
+                lastEntry = entry
+            }
+            await reloadLibrary()
+
+            // Cleanup or preserve original downloaded archive per user preference
+            if fm.fileExists(atPath: archiveURL.path) {
+                if keepArchive {
+                    let archivesDir = destinationRoot.standardizedFileURL.appendingPathComponent("Archives", isDirectory: true)
+                    try? fm.createDirectory(at: archivesDir, withIntermediateDirectories: true)
+                    let savedArchive = archivesDir.appendingPathComponent(archiveURL.lastPathComponent)
+                    if !fm.fileExists(atPath: savedArchive.path) {
+                        try? fm.moveItem(at: archiveURL, to: savedArchive)
+                    }
+                } else {
+                    try? fm.removeItem(at: archiveURL)
+                }
+            }
+
+            downloadManager.updateStage(id: taskID, stage: .completed(gameID: lastEntry?.id), progress: 1.0)
+            if let last = lastEntry {
+                showToast(
+                    t("已下载并导入「\(last.displayTitle)」", "Downloaded & imported \"\(last.displayTitle)\""),
+                    duration: 6.0,
+                    actionTitle: t("立即启动", "Play Now")
+                ) { [weak self] in
+                    Task { await self?.launch(last) }
+                }
+            }
+        } catch {
+            downloadManager.updateStage(id: taskID, stage: .failed(error.localizedDescription))
+            bannerError = "\(suggestedTitle): \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Optional itch.io API Key (Keychain Only)
+
+    public func currentItchAPIKey() -> String? {
+        itchKeyStore.loadAPIKey()
+    }
+
+    public func loadItchKeyStatusOnLaunch() {
+        let key = itchKeyStore.loadAPIKey()
+        hasStoredItchAPIKey = (key != nil)
+        guard let key else {
+            itchConnectedProfile = nil
+            return
+        }
+        Task { [weak self] in
+            if let profile = try? await ItchAPIClient.verifyAPIKey(key) {
+                await MainActor.run {
+                    self?.itchConnectedProfile = profile
+                    self?.itchKeyError = nil
+                }
+            }
+        }
+    }
+
+    public func saveAndVerifyItchAPIKey(_ rawKey: String) async {
+        let clean = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            itchKeyError = t("请输入有效的 itch.io API Key", "Please enter a valid itch.io API key.")
+            return
+        }
+        isVerifyingItchKey = true
+        itchKeyError = nil
+        defer { isVerifyingItchKey = false }
+
+        do {
+            let profile = try await ItchAPIClient.verifyAPIKey(clean)
+            try itchKeyStore.saveAPIKey(clean)
+            itchConnectedProfile = profile
+            hasStoredItchAPIKey = true
+            showToast(t("已连接 itch.io 账号：\(profile.label) ✓", "Connected itch.io: \(profile.label) ✓"))
+        } catch {
+            if let apiErr = error as? ItchAPIError {
+                itchKeyError = apiErr.localizedDescription(lang)
+            } else {
+                itchKeyError = error.localizedDescription
+            }
+        }
+    }
+
+    public func removeItchAPIKey() {
+        do {
+            try itchKeyStore.deleteAPIKey()
+            itchConnectedProfile = nil
+            hasStoredItchAPIKey = false
+            itchKeyError = nil
+            showToast(t("已移除本机钥匙串中的 itch.io API Key", "Removed itch.io API key from Keychain"))
+        } catch {
+            itchKeyError = error.localizedDescription
+        }
     }
 
     private func persistTranslationSettings() {
